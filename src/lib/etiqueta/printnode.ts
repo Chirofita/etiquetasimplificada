@@ -2,7 +2,7 @@
 // A chave fica no armazenamento deste navegador. O PrintNode confirma que recebeu; não confirma a impressão física.
 import { sha256Hex } from './identidade';
 
-const URL_API = 'https://api.printnode.com';
+const URL_API = '/api/printnode'; // a chave fica no servidor do app
 const LIMITE_ZPL = 15 * 1024 * 1024; // corpo máximo da API: 50 MB; base64 aumenta 33%
 const CHAVE_CONFIG = 'etiqueta-simplificada:printnode';
 
@@ -32,11 +32,11 @@ const MENSAGENS: Record<number, string> = {
 export function carregarConfig(): ConfigPrintNode {
   try {
     const c = JSON.parse(localStorage.getItem(CHAVE_CONFIG) || 'null');
-    if (c) return c;
+    if (c) return { ...c, chave: 'app' };
   } catch {
     /* sem configuração */
   }
-  return { chave: '', impressoraId: null, impressoraNome: '' };
+  return { chave: 'app', impressoraId: null, impressoraNome: '' };
 }
 export function salvarConfig(c: ConfigPrintNode) {
   localStorage.setItem(CHAVE_CONFIG, JSON.stringify(c));
@@ -46,13 +46,11 @@ export function apagarConfig() {
 }
 
 async function pedir(chave: string, metodo: string, caminho: string, corpo?: unknown, cab: Record<string, string> = {}) {
-  if (!chave.trim()) throw new ErroPrintNode('Informe a chave da API do PrintNode.');
   let resp: Response;
   try {
     resp = await fetch(URL_API + caminho, {
       method: metodo,
       headers: {
-        Authorization: 'Basic ' + btoa(chave.trim() + ':'),
         Accept: 'application/json',
         ...(corpo !== undefined ? { 'Content-Type': 'application/json' } : {}),
         ...cab,

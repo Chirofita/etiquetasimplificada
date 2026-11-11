@@ -3,7 +3,7 @@ import { apagarConfig, carregarConfig, impressoras, salvarConfig } from '@/lib/e
 
 export function PrintNodeConfig({ fechar }: { fechar: () => void }) {
   const inicial = carregarConfig();
-  const [chave, setChave] = useState(inicial.chave);
+  const chave = 'app';
   const [lista, setLista] = useState<{ id: number; nome: string; computador: string; estado: string }[]>(
     inicial.impressoraId ? [{ id: inicial.impressoraId, nome: inicial.impressoraNome, computador: '', estado: '' }] : [],
   );
@@ -17,7 +17,7 @@ export function PrintNodeConfig({ fechar }: { fechar: () => void }) {
     try {
       const l = await impressoras(chave);
       setLista(l);
-      setMsg(l.length ? `${l.length} impressora(s) encontrada(s). Escolha uma e salve.` : 'Chave válida, mas nenhuma impressora na conta. Abra o PrintNode Client no computador da impressora.');
+      setMsg(l.length ? `${l.length} impressora(s) encontrada(s). Escolha uma e salve.` : 'Conectado, mas nenhuma impressora na conta. Abra o PrintNode Client no computador da impressora.');
       if (l.length && !l.some((p) => p.id === escolhida)) setEscolhida(l[0].id);
     } catch (e) {
       setMsg((e as Error).message);
@@ -29,11 +29,9 @@ export function PrintNodeConfig({ fechar }: { fechar: () => void }) {
     <Modal titulo="PrintNode" fechar={fechar}>
       <p className="mb-3 text-sm text-marca-suave">
         Requer conta em printnode.com e o PrintNode Client aberto no computador da impressora. O envio é o mesmo ZPL do TXT: use uma impressora ZPL (Zebra ou compatível).
-        A chave fica guardada só neste navegador.
+        A chave da API já está guardada no app; aqui você só escolhe a impressora deste computador.
       </p>
-      <label className="text-sm font-semibold text-marca-escuro">Chave da API (printnode.com › Account › API)</label>
-      <input className="campo mt-1 w-full" type="password" value={chave} onChange={(e) => setChave(e.target.value)} />
-      <button className="botao mt-3" disabled={ocupado || !chave.trim()} onClick={testar}>Testar chave e buscar impressoras</button>
+      <button className="botao" disabled={ocupado} onClick={testar}>Buscar impressoras</button>
       {lista.length > 0 && (
         <div className="mt-4">
           <label className="text-sm font-semibold text-marca-escuro">Impressora</label>
@@ -48,12 +46,12 @@ export function PrintNodeConfig({ fechar }: { fechar: () => void }) {
       )}
       {msg && <p className="mt-3 whitespace-pre-line text-sm text-marca-roxo">{msg}</p>}
       <div className="mt-5 flex flex-wrap justify-between gap-2">
-        <button className="botao" onClick={() => { apagarConfig(); setChave(''); setLista([]); setEscolhida(null); setMsg('Configuração removida deste navegador.'); }}>
-          Remover configuração
+        <button className="botao" onClick={() => { apagarConfig(); setLista([]); setEscolhida(null); setMsg('Impressora removida deste navegador.'); }}>
+          Esquecer impressora
         </button>
         <button
           className="botao-principal"
-          disabled={!chave.trim() || !escolhida}
+          disabled={!escolhida}
           onClick={() => {
             const p = lista.find((x) => x.id === escolhida);
             salvarConfig({ chave: chave.trim(), impressoraId: escolhida, impressoraNome: p?.nome || `Impressora ${escolhida}` });
