@@ -197,7 +197,7 @@ export default function EtiquetaSimplificada() {
     if (enviando || !(await permitir(items))) return;
     const config = carregarConfig();
     if (!config.chave || !config.impressoraId) {
-      setAviso({ tipo: 'erro', texto: 'Configure a chave da API e a impressora do PrintNode antes de imprimir.' });
+      setAviso({ tipo: 'erro', texto: 'Escolha a impressora do PrintNode antes de imprimir.' });
       setModal('printnode');
       return;
     }
