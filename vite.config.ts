@@ -15,4 +15,8 @@ export default defineConfig({
     // nitro/vite builds from this
     server: { entry: "server" },
   },
+  vite: {
+    // Pre-bundle the label libraries so Vite never re-optimizes mid-session (that split React and blanked the page).
+    optimizeDeps: { include: ["jspdf", "tesseract.js", "zxing-wasm/reader"] },
+  },
 });

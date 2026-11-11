@@ -28,3 +28,6 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+- Files in src/lib/etiqueta, src/components/etiqueta and src/pages are user-supplied calibrated code: never refactor; they are excluded from lint and tsconfig relaxes noUncheckedIndexedAccess/exactOptionalPropertyTypes for them.
+- The / route uses ssr:false because the label tool is browser-only (OCR, IndexedDB, wasm).
