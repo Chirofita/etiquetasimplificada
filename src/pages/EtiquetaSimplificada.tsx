@@ -1,0 +1,481 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Gray, fromPngBlob, rotate270, toPngBlob } from '@/lib/etiqueta/imagem';
+import { lerZpl, gerarZpl } from '@/lib/etiqueta/zpl';
+import { ORIENTACOES, type Orientacao } from '@/lib/etiqueta/montagem';
+import { criarPedidos, montar, processar, type Configuracao, type Pedido } from '@/lib/etiqueta/lote';
+import { classificar, registrar, type RegistroEtiqueta, type Situacao } from '@/lib/etiqueta/historico';
+import { destaqueQuantidade } from '@/lib/etiqueta/quantidade';
+import { montarResumo, type Controle } from '@/lib/etiqueta/controle';
+import { baixar, pdfDoLote, semExtensao, zplDoLote } from '@/lib/etiqueta/exportar';
+import { prepararOcr } from '@/lib/etiqueta/ocr';
+import { carregarConfig, enviar } from '@/lib/etiqueta/printnode';
+import { Previa } from '@/components/etiqueta/Previa';
+import { Historico } from '@/components/etiqueta/Historico';
+import { PrintNodeConfig } from '@/components/etiqueta/PrintNodeConfig';
+
+type Aba = 'lote' | 'etiqueta' | 'envio' | 'lista' | 'controle';
+const ABAS: [Aba, string][] = [
+  ['lote', 'Lote e seleção'], ['etiqueta', 'Etiqueta simplificada'], ['envio', 'Envio original'], ['lista', 'Lista original'], ['controle', 'Dados de controle (TXT)'],
+];
+const pronto = (p: Pedido) => p.resultado !== null && !p.erro;
+const repetida = (s: Situacao) => s === 'Já exportada' || s === 'Repetida no lote';
+
+/** Itens a exportar (do lote atual ou recuperados do histórico). */
+interface Exportavel {
+  numero: number;
+  resultado: Gray;
+  sku: string;
+  controle: Controle | null;
+  identidade: { hash: string; rastreio: string } | null;
+}
+
+export default function EtiquetaSimplificada() {
+  const [pedidos, setPedidos] = useState<Pedido[]>([]);
+  const ref = useRef<Pedido[]>([]);
+  ref.current = pedidos;
+  const [indice, setIndice] = useState(0);
+  const [ocupado, setOcupado] = useState(false);
+  const [enviando, setEnviando] = useState(false);
+  const [progresso, setProgresso] = useState({ feito: 0, total: 0, etapa: '' });
+  const [orientacao, setOrientacao] = useState<Orientacao>('horizontal-rolo');
+  const [altura, setAltura] = useState(1248);
+  const [dpi, setDpi] = useState<203 | 300 | 600>(203);
+  const [gerarResumo, setGerarResumo] = useState(true);
+  const [arquivo, setArquivo] = useState('');
+  const [aba, setAba] = useState<Aba>('lote');
+  const [modal, setModal] = useState<'' | 'historico' | 'printnode'>('');
+  const [aviso, setAviso] = useState<{ tipo: 'ok' | 'erro'; texto: string } | null>(null);
+  const [arrastando, setArrastando] = useState(false);
+  const entrada = useRef<HTMLInputElement>(null);
+  const cfg: Configuracao = { orientacao, altura };
+
+  const atualizar = useCallback((i: number, m: Partial<Pedido>) => {
+    setPedidos((lista) => lista.map((p, k) => (k === i ? { ...p, ...m } : p)));
+  }, []);
+
+  const atualizarSituacoes = useCallback(async (base?: Pedido[]) => {
+    const lista = base ?? ref.current;
+    if (!lista.length) return;
+    try {
+      const comId = lista.map((p) => p.identidade);
+      const estados = await classificar(comId.filter(Boolean) as NonNullable<Pedido['identidade']>[]);
+      const porIndice: Situacao[] = [];
+      let k = 0;
+      lista.forEach((p) => porIndice.push(p.identidade ? estados[k++] : 'Histórico indisponível'));
+      setPedidos((atual) => atual.map((p, i) => ({ ...p, identidade: p.identidade ?? lista[i]?.identidade ?? null, situacao: porIndice[i] ?? p.situacao })));
+    } catch {
+      setPedidos((atual) => atual.map((p) => ({ ...p, situacao: 'Histórico indisponível' })));
+    }
+  }, []);
+
+  async function processarLote(entradaLista: Pedido[], c: Configuracao) {
+    const lista = [...entradaLista];
+    setOcupado(true);
+    setProgresso({ feito: 0, total: lista.length, etapa: 'Carregando o leitor de texto (OCR)…' });
+    try {
+      await prepararOcr();
+    } catch {
+      setAviso({ tipo: 'erro', texto: 'Não foi possível carregar o OCR (precisa de internet na primeira vez). Digite os SKUs manualmente.' });
+    }
+    for (let i = 0; i < lista.length; i++) {
+      setProgresso({ feito: i, total: lista.length, etapa: `Lendo pedido ${i + 1} de ${lista.length}…` });
+      const atual = { ...lista[i], ...(ref.current[i] ? { selecionado: ref.current[i].selecionado } : {}) };
+      let m: Partial<Pedido>;
+      try {
+        m = await processar(atual, c);
+      } catch (e) {
+        m = { resultado: null, erro: (e as Error).message };
+      }
+      lista[i] = { ...atual, ...m };
+      atualizar(i, m);
+    }
+    setProgresso({ feito: lista.length, total: lista.length, etapa: 'Verificando repetidas…' });
+    await atualizarSituacoes(lista);
+    setOcupado(false);
+  }
+
+  async function abrir(f: File) {
+    if (ocupado) return;
+    setAviso(null);
+    try {
+      if (f.size > 25 * 1024 * 1024) throw new Error('Limite de 25 MB por arquivo.');
+      if (/\.(pdf|rar|zip)$/i.test(f.name)) throw new Error('PDF, RAR e ZIP não são aceitos. Abra o TXT/ZPL original da Shopee.');
+      const imagens = await lerZpl(await f.text(), true);
+      const lista = criarPedidos(imagens);
+      setPedidos(lista);
+      ref.current = lista;
+      setIndice(0);
+      setArquivo(f.name);
+      setAba('lote');
+      processarLote(lista, cfg);
+    } catch (e) {
+      setAviso({ tipo: 'erro', texto: `Arquivo não suportado: ${(e as Error).message}` });
+    }
+  }
+
+  function invalidarTudo(texto: string) {
+    setPedidos((l) => l.map((p) => ({ ...p, resultado: null, erro: texto })));
+  }
+
+  function mudarOrientacao(o: Orientacao) {
+    setOrientacao(o);
+    setAltura(o === 'vertical' ? 1280 : 1248);
+    if (pedidos.length) invalidarTudo('Configuração alterada. Clique em Atualizar prévia ou Reprocessar lote.');
+  }
+
+  function reprocessar() {
+    const min = orientacao === 'vertical' ? 1200 : 1248;
+    if (!(altura >= min && altura <= 2400)) return setAviso({ tipo: 'erro', texto: `Altura entre ${min} e 2400 pontos nesta orientação.` });
+    const lista = ref.current.map((p) => ({ ...p, resultado: null, erro: 'Reprocessando…' }));
+    setPedidos(lista);
+    ref.current = lista;
+    processarLote(lista, cfg);
+  }
+
+  function atualizarPrevia() {
+    const p = pedidos[indice];
+    if (!p) return;
+    atualizar(indice, montar(p, cfg));
+  }
+
+  function escolher(modo: 'all' | 'new' | 'ready' | 'none') {
+    setPedidos((l) => l.map((p) => ({ ...p, selecionado: modo === 'all' || (modo === 'new' && p.situacao === 'Nova') || (modo === 'ready' && pronto(p)) })));
+  }
+
+  // ------------------------------------------------------------ exportação
+
+  async function permitir(items: Exportavel[]) {
+    if (!items.length) return false;
+    try {
+      const estados = await classificar(items.map((i) => i.identidade).filter(Boolean) as { hash: string; rastreio: string }[]);
+      const rep = estados.filter((s) => s !== 'Nova').length;
+      return !rep || window.confirm(`${rep} de ${items.length} etiquetas selecionadas já foram exportadas ou se repetem nesta seleção.\n\nExportar todas mesmo assim?\nPara evitar repetições, cancele e use "Somente novos".`);
+    } catch (e) {
+      return window.confirm(`Não foi possível consultar duplicidades: ${(e as Error).message}\n\nExportar mesmo assim?`);
+    }
+  }
+
+  async function registrarItens(items: Exportavel[], destino: string, origem: string, printnode = false) {
+    try {
+      const comId = items.filter((i) => i.identidade);
+      const pngs = await Promise.all(comId.map((i) => toPngBlob(i.resultado)));
+      await registrar(comId.map((i, k) => ({ numero: i.numero, identidade: i.identidade!, sku: i.sku, controle: i.controle, png: pngs[k] })), destino, origem, printnode);
+    } catch (e) {
+      setAviso({ tipo: 'erro', texto: `Arquivo gerado, mas não entrou no histórico: ${(e as Error).message}` });
+    }
+    await atualizarSituacoes();
+  }
+
+  async function exportar(items: Exportavel[], formato: 'txt' | 'pdf' | 'png', origem = arquivo) {
+    if (!(await permitir(items))) return;
+    const nome = `${semExtensao(origem || 'etiquetas')}-${orientacao}.${formato}`;
+    let conteudo: Blob | string;
+    try {
+      if (formato === 'pdf') conteudo = pdfDoLote(items.map((i) => i.resultado), dpi);
+      else if (formato === 'txt') conteudo = zplDoLote(items.map((i) => i.resultado));
+      else conteudo = await toPngBlob(items[0].resultado);
+    } catch (e) {
+      return setAviso({ tipo: 'erro', texto: `Erro ao salvar: ${(e as Error).message}` });
+    }
+    baixar(conteudo, nome);
+    let extra = ' Resumo não gerado (opção desmarcada).';
+    if (gerarResumo) {
+      try {
+        const bytes = typeof conteudo === 'string' ? conteudo : await conteudo.arrayBuffer();
+        const texto = await montarResumo(items, nome, bytes, origem);
+        baixar('﻿' + texto, `${semExtensao(nome)}-resumo.txt`);
+        extra = ' O resumo (.txt) também foi baixado.';
+      } catch (e) {
+        extra = ` O resumo NÃO foi salvo: ${(e as Error).message}`;
+      }
+    }
+    await registrarItens(items, nome, origem);
+    setAviso({ tipo: 'ok', texto: `${items.length} etiqueta(s) exportadas em ${nome}.${extra}${formato === 'pdf' ? ' Imprima em tamanho real (100%).' : ''}` });
+  }
+
+  async function imprimirPrintNode(items: Exportavel[], origem = arquivo, forcar = false): Promise<void> {
+    if (enviando || !(await permitir(items))) return;
+    const config = carregarConfig();
+    if (!config.chave || !config.impressoraId) {
+      setAviso({ tipo: 'erro', texto: 'Configure a chave da API e a impressora do PrintNode antes de imprimir.' });
+      setModal('printnode');
+      return;
+    }
+    if (!forcar && !window.confirm(`Enviar ${items.length} etiqueta(s) para:\n${config.impressoraNome}\n\nAs etiquetas, com os dados dos destinatários, passam pelos servidores do PrintNode.`)) return;
+    setEnviando(true);
+    const zpls = items.map((i) => gerarZpl(i.resultado));
+    const { enviados, erro } = await enviar(config, zpls, `${semExtensao(origem || 'etiquetas')} - ${items.length} etiqueta(s)`, forcar);
+    for (const { grupo, trabalho } of enviados)
+      await registrarItens(grupo.map((k) => items[k]), `PrintNode: ${config.impressoraNome} • trabalho ${trabalho}`, origem, true);
+    setEnviando(false);
+    if (erro && erro.status === 409 && !enviados.length && !forcar) {
+      if (window.confirm(`${erro.message}\n\nEnviar de novo mesmo assim? A impressora vai imprimir outra vez.`)) return imprimirPrintNode(items, origem, true);
+    } else if (erro) {
+      const feitas = enviados.reduce((a, e) => a + e.grupo.length, 0);
+      setAviso({ tipo: 'erro', texto: `${erro.message}${enviados.length ? ` ${feitas} de ${items.length} etiquetas JÁ foram enviadas (estão no histórico); as outras não.` : ' Nenhuma etiqueta foi enviada.'}` });
+    } else {
+      setAviso({ tipo: 'ok', texto: `${items.length} etiqueta(s) enviadas para ${config.impressoraNome} (trabalho ${enviados.map((e) => e.trabalho).join(', ')}). O PrintNode recebeu; confira a impressão.` });
+    }
+  }
+
+  async function reexportarHistorico(regs: RegistroEtiqueta[], formato: 'txt' | 'pdf' | 'printnode') {
+    const items: Exportavel[] = await Promise.all(
+      regs.map(async (r) => ({ numero: r.original, resultado: await fromPngBlob(r.imagem), sku: r.sku, controle: r.controle, identidade: { hash: r.hash, rastreio: r.rastreio } })),
+    );
+    if (formato === 'printnode') await imprimirPrintNode(items, 'historico');
+    else await exportar(items, formato, 'historico');
+  }
+
+  // ------------------------------------------------------------ dados derivados
+
+  const selecionados = pedidos.filter((p) => p.selecionado);
+  const prontos = selecionados.filter(pronto);
+  const podeExportar = !ocupado && selecionados.length > 0 && prontos.length === selecionados.length;
+  const atual = pedidos[indice];
+  const exportaveis = (lista: Pedido[]): Exportavel[] => lista.map((p) => ({ numero: p.numero, resultado: p.resultado!, sku: p.sku, controle: p.controle, identidade: p.identidade }));
+  const listaGirada = useMemo(() => (atual ? rotate270(atual.lista) : null), [atual?.lista]);
+
+  useEffect(() => {
+    const evitar = (e: BeforeUnloadEvent) => {
+      if (ocupado) e.preventDefault();
+    };
+    window.addEventListener('beforeunload', evitar);
+    return () => window.removeEventListener('beforeunload', evitar);
+  }, [ocupado]);
+
+  const status = pedidos.length
+    ? `${pedidos.length} pedidos (${ORIENTACOES[orientacao]}) • ${selecionados.length} selecionados • ${prontos.length} prontos. ` +
+      (ocupado ? 'Lendo SKUs / gerando, aguarde…' : podeExportar ? 'Salve os selecionados em TXT ou PDF.' : 'Selecione pedidos prontos para salvar.')
+    : 'Abra o arquivo original (TXT/ZPL) da Shopee. Até 100 pedidos por lote.';
+
+  return (
+    <div
+      className="flex min-h-screen flex-col bg-marca-fundo text-marca-texto"
+      onDragOver={(e) => { e.preventDefault(); setArrastando(true); }}
+      onDragLeave={() => setArrastando(false)}
+      onDrop={(e) => { e.preventDefault(); setArrastando(false); const f = e.dataTransfer.files[0]; if (f) abrir(f); }}
+    >
+      <header className="border-b-4 border-marca-rosa bg-marca-escuro px-6 py-4 text-white">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="text-2xl font-bold">Etiqueta <span className="text-marca-rosa">Simplificada</span></h1>
+            <p className="text-sm text-white/75">Uma etiqueta por pedido • envio + lista Shopee em uma folha • processamento no seu navegador</p>
+          </div>
+          <div className="flex gap-2">
+            <button className="botao-topo" onClick={() => setModal('historico')}>Histórico</button>
+            <button className="botao-topo" onClick={() => setModal('printnode')}>PrintNode…</button>
+          </div>
+        </div>
+      </header>
+
+      <main className="mx-auto w-full max-w-7xl flex-1 space-y-4 px-6 py-5">
+        <div className="flex flex-wrap items-center gap-2">
+          <input ref={entrada} type="file" accept=".txt,.zpl,text/plain" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) abrir(f); e.target.value = ''; }} />
+          <button className="botao-principal" disabled={ocupado} onClick={() => entrada.current?.click()}>1. Abrir TXT / ZPL</button>
+          <button className="botao-principal mr-4" disabled={!podeExportar} onClick={() => exportar(exportaveis(selecionados), 'txt')}>2. Salvar lote TXT</button>
+          <button className="botao" disabled={!podeExportar} onClick={() => exportar(exportaveis(selecionados), 'pdf')}>Salvar lote PDF</button>
+          <button className="botao" disabled={!podeExportar || enviando} onClick={() => imprimirPrintNode(exportaveis(selecionados))}>{enviando ? 'Enviando…' : 'Imprimir via PrintNode'}</button>
+          <button className="botao" disabled={ocupado || !atual || !pronto(atual)} onClick={() => exportar(exportaveis([atual]), 'png')}>Salvar PNG deste pedido</button>
+          {arquivo && <span className="ml-auto truncate text-sm text-marca-suave">Arquivo: <b>{arquivo}</b></span>}
+        </div>
+
+        {aviso && (
+          <div className={`flex items-start justify-between gap-4 rounded border px-4 py-3 text-sm ${aviso.tipo === 'erro' ? 'border-red-200 bg-[#FDE2E4] text-[#7A1027]' : 'border-marca-borda bg-marca-lilas text-marca-escuro'}`}>
+            <span className="whitespace-pre-line">{aviso.texto}</span>
+            <button onClick={() => setAviso(null)} aria-label="Fechar aviso">×</button>
+          </div>
+        )}
+
+        {ocupado && (
+          <div className="rounded border border-marca-borda bg-white px-4 py-3">
+            <div className="mb-2 text-sm text-marca-roxo">{progresso.etapa}</div>
+            <div className="h-2 overflow-hidden rounded bg-marca-lilas">
+              <div className="h-full bg-marca-roxo transition-all" style={{ width: `${progresso.total ? (progresso.feito / progresso.total) * 100 : 0}%` }} />
+            </div>
+          </div>
+        )}
+
+        <section className="cartao">
+          <h2 className="cartao-titulo">Saída</h2>
+          <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
+            <span className="text-sm font-semibold">Orientação</span>
+            {(Object.keys(ORIENTACOES) as Orientacao[]).map((o) => (
+              <label key={o} className="flex items-center gap-2 text-sm">
+                <input type="radio" name="orientacao" disabled={ocupado} checked={orientacao === o} onChange={() => mudarOrientacao(o)} className="accent-marca-roxo" />
+                {ORIENTACOES[o]}{o === 'horizontal-rolo' ? ' • padrão' : ''}
+              </label>
+            ))}
+            <button className="botao ml-auto" disabled={ocupado || !pedidos.length} onClick={reprocessar}>Reprocessar lote</button>
+          </div>
+          <div className="mt-3 flex flex-wrap items-center gap-x-6 gap-y-3 text-sm">
+            <label className="flex items-center gap-2">
+              <span className="font-semibold">Altura</span>
+              <input type="number" className="campo w-24" min={orientacao === 'vertical' ? 1200 : 1248} max={2400} value={altura} disabled={ocupado || orientacao === 'horizontal-rolo'}
+                onChange={(e) => { setAltura(Number(e.target.value)); if (pedidos.length) invalidarTudo('Configuração alterada. Clique em Atualizar prévia ou Reprocessar lote.'); }} />
+              <span className="text-marca-suave">pontos (padrão 1248; vertical 1280)</span>
+            </label>
+            <label className="flex items-center gap-2">
+              <span className="font-semibold">DPI do PDF</span>
+              <select className="campo" value={dpi} onChange={(e) => setDpi(Number(e.target.value) as 203 | 300 | 600)}>
+                <option value={203}>203</option><option value={300}>300</option><option value={600}>600</option>
+              </select>
+              <span className="text-marca-suave">(o da impressora)</span>
+            </label>
+            <label className="flex items-center gap-2">
+              <input type="checkbox" className="accent-marca-roxo" checked={gerarResumo} onChange={(e) => setGerarResumo(e.target.checked)} />
+              Gerar resumo (.txt) ao salvar
+            </label>
+          </div>
+          {orientacao === 'horizontal-rolo' && (
+            <p className="mt-3 text-sm text-[#7A1027]">
+              Girado: etiqueta reduzida a 2/3 para térmica de 4" com rolo 10×15. Código de rastreio e QR codes legíveis; o código de barras da NF-e (44 dígitos) não foi lido nos testes — os números continuam impressos. Gire o rolo 90° para a esquerda para ler.
+            </p>
+          )}
+          {orientacao === 'horizontal' && (
+            <p className="mt-3 text-sm text-[#7A1027]">Atenção: 1728 pontos de largura não cabem em térmica de 4" (sai só metade do envio). Use impressora comum (PDF em A4, 100%) ou o modo girado.</p>
+          )}
+        </section>
+
+        {atual && (
+          <section className="cartao">
+            <h2 className="cartao-titulo">Pedido aberto</h2>
+            <select className="campo w-full" value={indice} onChange={(e) => setIndice(Number(e.target.value))}>
+              {pedidos.map((p, i) => (
+                <option key={i} value={i}>Pedido {String(i + 1).padStart(2, '0')} — {pronto(p) ? 'Pronto' : 'Erro / pendente'}{p.controle?.pedido ? ` • ${p.controle.pedido}` : ''}</option>
+              ))}
+            </select>
+            <div className="mt-3 flex flex-wrap items-center gap-3 text-sm">
+              <span className="font-semibold">SKU</span>
+              <input className="campo min-w-[240px] flex-1 font-mono" value={atual.sku} disabled={ocupado}
+                onChange={(e) => atualizar(indice, { sku: e.target.value, resultado: null, erro: 'Atualize a prévia após editar.' })} />
+              <span className="font-semibold">Início da tabela</span>
+              <input type="number" className="campo w-24" min={0} max={815} value={atual.top} disabled={ocupado}
+                onChange={(e) => atualizar(indice, { top: Number(e.target.value), resultado: null, erro: 'Atualize a prévia após editar.' })} />
+              <button className="botao" disabled={ocupado} onClick={atualizarPrevia}>Atualizar prévia</button>
+            </div>
+            <p className={`mt-3 text-sm ${atual.erro ? 'text-[#7A1027]' : 'text-marca-roxo'}`}>
+              {atual.erro || `${destaqueQuantidade(atual.controle?.resumo ?? '') ? destaqueQuantidade(atual.controle?.resumo ?? '') + ' • ' : ''}Pronto para salvar. Você pode revisar ou corrigir este pedido se necessário.`}
+            </p>
+          </section>
+        )}
+
+        <section className="rounded-lg border border-marca-borda bg-white">
+          <nav className="flex flex-wrap border-b border-marca-borda bg-marca-lilas">
+            {ABAS.map(([k, t]) => (
+              <button key={k} className={`px-4 py-2 text-sm font-semibold ${aba === k ? 'border-b-2 border-marca-roxo bg-white text-marca-roxo' : 'text-marca-suave hover:text-marca-escuro'}`} onClick={() => setAba(k)}>{t}</button>
+            ))}
+          </nav>
+          <div className="p-4">
+            {aba === 'lote' && (
+              <TabelaLote pedidos={pedidos} ocupado={ocupado} indice={indice} escolher={escolher}
+                alternar={(i) => atualizar(i, { selecionado: !pedidos[i].selecionado })}
+                abrirPedido={(i) => { setIndice(i); setAba('etiqueta'); }}
+                abrirArquivo={() => entrada.current?.click()} arrastando={arrastando} />
+            )}
+            {aba === 'etiqueta' && <Previa imagem={atual?.resultado ?? null} vazio={atual ? atual.erro || 'Gerando…' : 'Abra um arquivo para ver a prévia.'} />}
+            {aba === 'envio' && <Previa imagem={atual?.envio ?? null} vazio="Abra um arquivo." />}
+            {aba === 'lista' && <Previa imagem={listaGirada} vazio="Abra um arquivo." />}
+            {aba === 'controle' && (atual ? (
+              <DadosControle pedido={atual} ocupado={ocupado} mudar={(c, invalida) => atualizar(indice, invalida
+                ? { controle: c, resultado: null, erro: 'Dados do reforço alterados. Clique em Atualizar prévia para atualizar a etiqueta.' }
+                : { controle: c })} />
+            ) : <p className="text-marca-suave">Abra um arquivo.</p>)}
+          </div>
+        </section>
+      </main>
+
+      <footer className="border-t border-marca-rosa bg-white px-6 py-2 text-sm">
+        <div className="mx-auto flex max-w-7xl flex-wrap justify-between gap-2">
+          <span>{status}</span>
+          <span className="text-marca-suave">Imprima em tamanho real (100%)</span>
+        </div>
+      </footer>
+
+      {modal === 'historico' && <Historico fechar={() => setModal('')} reexportar={reexportarHistorico} />}
+      {modal === 'printnode' && <PrintNodeConfig fechar={() => setModal('')} />}
+    </div>
+  );
+}
+
+function TabelaLote({ pedidos, ocupado, indice, escolher, alternar, abrirPedido, abrirArquivo, arrastando }: {
+  pedidos: Pedido[]; ocupado: boolean; indice: number; escolher: (m: 'all' | 'new' | 'ready' | 'none') => void;
+  alternar: (i: number) => void; abrirPedido: (i: number) => void; abrirArquivo: () => void; arrastando: boolean;
+}) {
+  if (!pedidos.length)
+    return (
+      <button onClick={abrirArquivo} className={`flex w-full flex-col items-center justify-center rounded-lg border-2 border-dashed px-6 py-16 text-center ${arrastando ? 'border-marca-rosa bg-marca-lilas' : 'border-marca-borda'}`}>
+        <span className="text-lg font-semibold text-marca-escuro">Arraste aqui o TXT/ZPL original da Shopee</span>
+        <span className="mt-1 text-sm text-marca-suave">ou clique para escolher • modelo Shopee Z64 • até 100 pedidos / 25 MB • envio e lista alternados</span>
+        <span className="mt-3 text-xs text-marca-suave">O arquivo é lido no seu navegador; nada é enviado para servidores (exceto se você usar o PrintNode).</span>
+      </button>
+    );
+  return (
+    <div>
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <button className="botao" disabled={ocupado} onClick={() => escolher('all')}>Selecionar todos</button>
+        <button className="botao" disabled={ocupado} onClick={() => escolher('new')}>Somente novos</button>
+        <button className="botao" disabled={ocupado} onClick={() => escolher('ready')}>Somente prontos</button>
+        <button className="botao" disabled={ocupado} onClick={() => escolher('none')}>Limpar seleção</button>
+        <span className="ml-auto text-xs text-marca-suave">Clique em Incluir para marcar/desmarcar • duplo clique abre o pedido</span>
+      </div>
+      <div className="mb-2 flex flex-wrap gap-2 text-xs">
+        <span className="rounded bg-[#FFF2CC] px-2 py-0.5">Mais de 1 unidade</span>
+        <span className="rounded bg-[#F1E4EF] px-2 py-0.5 text-marca-escuro">Já exportada / repetida</span>
+        <span className="rounded bg-[#FDE2E4] px-2 py-0.5 text-[#7A1027]">Erro ou pendente</span>
+        <span className="rounded border border-marca-borda px-2 py-0.5 text-[#8C7F8A]">Desmarcada</span>
+      </div>
+      <div className="max-h-[55vh] overflow-auto rounded border border-marca-borda">
+        <table className="w-full text-sm">
+          <thead className="sticky top-0 bg-marca-lilas text-left text-marca-escuro">
+            <tr><th className="p-2 text-center">Incluir</th><th className="p-2 text-center">Pedido</th><th className="p-2">ID (OCR)</th><th className="p-2">Destinatário (OCR)</th><th className="p-2">Quantidade</th><th className="p-2">Situação</th></tr>
+          </thead>
+          <tbody>
+            {pedidos.map((p, i) => {
+              const alerta = destaqueQuantidade(p.controle?.resumo ?? '');
+              const cor = p.erro ? 'bg-[#FDE2E4] text-[#7A1027]' : !p.selecionado ? 'text-[#8C7F8A]' : repetida(p.situacao) ? 'bg-[#F1E4EF] text-marca-escuro' : alerta ? 'bg-[#FFF2CC]' : '';
+              let situacao: string = p.situacao;
+              if (p.erro) situacao += ' • ' + p.erro;
+              else if (p.controle?.aviso) situacao += ' • Observação de OCR';
+              return (
+                <tr key={i} className={`border-t border-marca-borda ${cor} ${i === indice ? 'outline outline-2 -outline-offset-2 outline-marca-rosa' : ''}`} onDoubleClick={() => abrirPedido(i)}>
+                  <td className="p-2 text-center">
+                    <button disabled={ocupado} className="rounded border border-marca-borda bg-white px-2 py-0.5 text-xs font-semibold" onClick={() => alternar(i)}>{p.selecionado ? 'Sim' : 'Não'}</button>
+                  </td>
+                  <td className="p-2 text-center">{i + 1}</td>
+                  <td className="p-2 font-mono">{p.controle?.pedido || ''}</td>
+                  <td className="p-2">{p.controle?.destinatario || ''}</td>
+                  <td className="p-2">{p.controle ? alerta || '1 unidade' : ''}</td>
+                  <td className="p-2" title={p.controle?.aviso || ''}>{situacao}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+function DadosControle({ pedido, ocupado, mudar }: { pedido: Pedido; ocupado: boolean; mudar: (c: Controle, invalida: boolean) => void }) {
+  const c = pedido.controle ?? { pedido: '', destinatario: '', resumo: '', aviso: '' };
+  const editar = (campo: keyof Controle, valor: string) =>
+    mudar({ ...c, [campo]: valor, aviso: 'Dados de controle editados pelo usuário.' }, campo === 'resumo' && valor !== c.resumo);
+  return (
+    <div className="space-y-3 text-sm">
+      <label className="block">
+        <span className="font-semibold">ID do pedido</span>
+        <input className="campo mt-1 w-full font-mono" disabled={ocupado} value={c.pedido} onChange={(e) => editar('pedido', e.target.value)} />
+      </label>
+      <label className="block">
+        <span className="font-semibold">Nome do destinatário</span>
+        <input className="campo mt-1 w-full" disabled={ocupado} value={c.destinatario} onChange={(e) => editar('destinatario', e.target.value)} />
+      </label>
+      <label className="block">
+        <span className="font-semibold">Resumo: SKU | QTD | PRODUTO | VARIAÇÃO (uma linha por produto)</span>
+        <textarea className="campo mt-1 h-40 w-full font-mono" disabled={ocupado} value={c.resumo} onChange={(e) => editar('resumo', e.target.value)} />
+      </label>
+      <p className="text-marca-roxo">{c.aviso || 'Dados reconhecidos por OCR. Quantidades corrigidas atualizam o destaque após gerar a prévia; a tabela original é preservada.'}</p>
+      <p className="text-marca-suave">Ao corrigir o resumo, clique em Atualizar prévia para refazer o reforço. A correção muda o reforço e o resumo.txt; a tabela original permanece na imagem.</p>
+    </div>
+  );
+}
