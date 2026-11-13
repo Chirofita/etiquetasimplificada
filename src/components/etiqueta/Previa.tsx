@@ -29,14 +29,14 @@ export function Previa({ imagem, vazio }: { imagem: Gray | null; vazio: string }
     <div className="flex h-full flex-col">
       <div className="mb-2 flex items-center gap-2 text-sm text-marca-suave">
         Visualização:
-        <select className="rounded border border-marca-borda bg-white px-2 py-1" value={zoom} onChange={(e) => setZoom(e.target.value as typeof zoom)}>
+        <select className="rounded border border-marca-borda bg-surface px-2 py-1" value={zoom} onChange={(e) => setZoom(e.target.value as typeof zoom)}>
           {ZOOMS.map((z) => (
             <option key={z}>{z === 'Ajustar' ? 'Ajustar à janela' : z}</option>
           ))}
         </select>
         {imagem && <span>{imagem.w} × {imagem.h} pontos</span>}
       </div>
-      <div className="min-h-[420px] flex-1 overflow-auto rounded border border-marca-borda bg-[repeating-conic-gradient(#f3eef2_0%_25%,#fff_0%_50%)] bg-[length:20px_20px] p-3">
+      <div className="min-h-[420px] flex-1 overflow-auto rounded border border-marca-borda bg-preview p-3">
         {imagem && url ? (
           <img
             src={url}

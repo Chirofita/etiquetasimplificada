@@ -32,3 +32,4 @@ use the editor.
 - Files in src/lib/etiqueta, src/components/etiqueta and src/pages are user-supplied calibrated code: never refactor; they are excluded from lint and tsconfig relaxes noUncheckedIndexedAccess/exactOptionalPropertyTypes for them.
 - The / route uses ssr:false because the label tool is browser-only (OCR, IndexedDB, wasm).
 - PrintNode calls go through the /api/printnode/$ server route, which adds the PRINTNODE_API_KEY secret; only GET printers and POST printjobs are forwarded.
+- Keep output numbering and batch-filter rules in the browser-safe update module, separate from calibrated label assembly; number only output copies and store clean originals in history so reexports can be renumbered safely.

@@ -1,17 +1,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Gray, fromPngBlob, rotate270, toPngBlob } from '@/lib/etiqueta/imagem';
-import { lerZpl, gerarZpl } from '@/lib/etiqueta/zpl';
+import { lerZpl } from '@/lib/etiqueta/zpl';
 import { ORIENTACOES, type Orientacao } from '@/lib/etiqueta/montagem';
 import { criarPedidos, montar, processar, type Configuracao, type Pedido } from '@/lib/etiqueta/lote';
 import { classificar, registrar, type RegistroEtiqueta, type Situacao } from '@/lib/etiqueta/historico';
 import { destaqueQuantidade } from '@/lib/etiqueta/quantidade';
 import { montarResumo, type Controle } from '@/lib/etiqueta/controle';
-import { baixar, pdfDoLote, semExtensao, zplDoLote } from '@/lib/etiqueta/exportar';
+import { baixar, pdfDoLote, semExtensao } from '@/lib/etiqueta/exportar';
 import { prepararOcr } from '@/lib/etiqueta/ocr';
 import { carregarConfig, enviar } from '@/lib/etiqueta/printnode';
 import { Previa } from '@/components/etiqueta/Previa';
 import { Historico } from '@/components/etiqueta/Historico';
 import { PrintNodeConfig } from '@/components/etiqueta/PrintNodeConfig';
+import { Button } from '@/components/ui/button';
+import { Moon, Sun, X } from 'lucide-react';
+import { FILTROS, alternarFiltro, correspondeFiltro, naoSalvos, ordemDeSaida, planejarNumero, imagemNumerada, zplNumerado, type FiltroLote } from '@/lib/atualizacao';
 
 type Aba = 'lote' | 'etiqueta' | 'envio' | 'lista' | 'controle';
 const ABAS: [Aba, string][] = [
@@ -41,6 +44,48 @@ export default function EtiquetaSimplificada() {
   const [altura, setAltura] = useState(1248);
   const [dpi, setDpi] = useState<203 | 300 | 600>(203);
   const [gerarResumo, setGerarResumo] = useState(true);
+  const [tema, setTema] = useState<'escuro' | 'claro'>('escuro');
+  const [numerar, setNumerar] = useState(true);
+  const [agrupada, setAgrupada] = useState(false);
+  const [filtro, setFiltro] = useState<FiltroLote>('');
+  const [salvos, setSalvos] = useState<Set<number>>(new Set());
+  const [semNumero, setSemNumero] = useState(0);
+  useEffect(() => {
+    try {
+      setTema(localStorage.getItem('tema') === 'claro' ? 'claro' : 'escuro');
+      setNumerar(localStorage.getItem('numerar') !== 'false');
+    } catch { /* armazenamento indisponível: manter padrões */ }
+  }, []);
+  function mudarTema(valor: 'escuro' | 'claro') {
+    setTema(valor);
+    try { localStorage.setItem('tema', valor); } catch { /* escolha nesta sessão */ }
+  }
+  function mudarNumeracao(valor: boolean) {
+    setNumerar(valor);
+    try { localStorage.setItem('numerar', String(valor)); } catch { /* escolha nesta sessão */ }
+  }
+  function fecharLote() {
+    const faltam = naoSalvos(pedidos, salvos);
+    if (!window.confirm(`Fechar lote? ${faltam} pedido(s) ainda não foram salvos nem enviados.\n\nOs pedidos sairão da tela. O histórico será mantido.`)) return;
+    setPedidos([]); ref.current = []; setIndice(0); setArquivo(''); setAba('lote');
+    setFiltro(''); setSalvos(new Set()); setSemNumero(0); setAviso(null);
+  }
+  async function salvarSelecao(formato: 'txt' | 'pdf' | 'printnode') {
+    const selecionados = ref.current.filter((p) => p.selecionado);
+    const pendentes = selecionados.filter((p) => !pronto(p)).length;
+    if (pendentes && !window.confirm(`${pendentes} pedido(s) selecionados estão com erro ou pendentes.\n\nSalvar ou enviar apenas os prontos?\nEscolha Não / Cancelar para conferir as pendências.`)) {
+      setFiltro('pendente'); setAba('lote'); return;
+    }
+    const items = exportaveis(selecionados.filter(pronto));
+    if (formato === 'printnode') await imprimirPrintNode(items);
+    else await exportar(items, formato);
+  }
+  function prepararSaida(items: Exportavel[], usarNumeracao: boolean) {
+    const ordenados = ordemDeSaida(items, agrupada);
+    const numeros = ordenados.map((item, i) => usarNumeracao ? planejarNumero(item.resultado, i + 1, ordenados.length, item.resultado.w === 816 && item.resultado.h === 1200) : null);
+    setSemNumero(usarNumeracao ? numeros.filter((n) => !n).length : 0);
+    return { ordenados, numeros };
+  }
   const [arquivo, setArquivo] = useState('');
   const [aba, setAba] = useState<Aba>('lote');
   const [modal, setModal] = useState<'' | 'historico' | 'printnode'>('');
@@ -103,6 +148,7 @@ export default function EtiquetaSimplificada() {
       const imagens = await lerZpl(await f.text(), true);
       const lista = criarPedidos(imagens);
       setPedidos(lista);
+      setFiltro(''); setSalvos(new Set()); setSemNumero(0);
       ref.current = lista;
       setIndice(0);
       setArquivo(f.name);
@@ -156,6 +202,7 @@ export default function EtiquetaSimplificada() {
   }
 
   async function registrarItens(items: Exportavel[], destino: string, origem: string, printnode = false) {
+    if (origem === arquivo) setSalvos((antes) => new Set([...antes, ...items.map((i) => i.numero)]));
     try {
       const comId = items.filter((i) => i.identidade);
       const pngs = await Promise.all(comId.map((i) => toPngBlob(i.resultado)));
@@ -168,11 +215,13 @@ export default function EtiquetaSimplificada() {
 
   async function exportar(items: Exportavel[], formato: 'txt' | 'pdf' | 'png', origem = arquivo) {
     if (!(await permitir(items))) return;
+    const saida = prepararSaida(items, numerar && formato !== 'png');
+    items = saida.ordenados;
     const nome = `${semExtensao(origem || 'etiquetas')}-${orientacao}.${formato}`;
     let conteudo: Blob | string;
     try {
-      if (formato === 'pdf') conteudo = pdfDoLote(items.map((i) => i.resultado), dpi);
-      else if (formato === 'txt') conteudo = zplDoLote(items.map((i) => i.resultado));
+      if (formato === 'pdf') conteudo = pdfDoLote(items.map((item, i) => imagemNumerada(item.resultado, saida.numeros[i] ?? null)), dpi);
+      else if (formato === 'txt') conteudo = items.map((item, i) => zplNumerado(item.resultado, saida.numeros[i] ?? null)).join('');
       else conteudo = await toPngBlob(items[0].resultado);
     } catch (e) {
       return setAviso({ tipo: 'erro', texto: `Erro ao salvar: ${(e as Error).message}` });
@@ -203,7 +252,9 @@ export default function EtiquetaSimplificada() {
     }
     if (!forcar && !window.confirm(`Enviar ${items.length} etiqueta(s) para:\n${config.impressoraNome}\n\nAs etiquetas, com os dados dos destinatários, passam pelos servidores do PrintNode.`)) return;
     setEnviando(true);
-    const zpls = items.map((i) => gerarZpl(i.resultado));
+    const saida = prepararSaida(items, numerar);
+    items = saida.ordenados;
+    const zpls = items.map((item, i) => zplNumerado(item.resultado, saida.numeros[i] ?? null));
     const { enviados, erro } = await enviar(config, zpls, `${semExtensao(origem || 'etiquetas')} - ${items.length} etiqueta(s)`, forcar);
     for (const { grupo, trabalho } of enviados)
       await registrarItens(grupo.map((k) => items[k]), `PrintNode: ${config.impressoraNome} • trabalho ${trabalho}`, origem, true);
@@ -230,9 +281,9 @@ export default function EtiquetaSimplificada() {
 
   const selecionados = pedidos.filter((p) => p.selecionado);
   const prontos = selecionados.filter(pronto);
-  const podeExportar = !ocupado && selecionados.length > 0 && prontos.length === selecionados.length;
+  const podeExportar = !ocupado && !enviando && selecionados.length > 0;
   const atual = pedidos[indice];
-  const exportaveis = (lista: Pedido[]): Exportavel[] => lista.map((p) => ({ numero: p.numero, resultado: p.resultado!, sku: p.sku, controle: p.controle, identidade: p.identidade }));
+  const exportaveis = (lista: Pedido[]): Exportavel[] => lista.flatMap((p) => p.resultado ? [{ numero: p.numero, resultado: p.resultado, sku: p.sku, controle: p.controle, identidade: p.identidade }] : []);
   const listaGirada = useMemo(() => (atual ? rotate270(atual.lista) : null), [atual?.lista]);
 
   useEffect(() => {
@@ -250,20 +301,24 @@ export default function EtiquetaSimplificada() {
 
   return (
     <div
-      className="flex min-h-screen flex-col bg-marca-fundo text-marca-texto"
+      data-tema={tema} data-loja={arquivo ? 'shopee' : 'nenhuma'} className="etiqueta-app flex min-h-screen flex-col bg-marca-fundo text-marca-texto"
       onDragOver={(e) => { e.preventDefault(); setArrastando(true); }}
       onDragLeave={() => setArrastando(false)}
       onDrop={(e) => { e.preventDefault(); setArrastando(false); const f = e.dataTransfer.files[0]; if (f) abrir(f); }}
     >
-      <header className="border-b-4 border-marca-rosa bg-marca-escuro px-6 py-4 text-white">
+      <header className="border-b-4 border-marca-rosa bg-surface px-6 py-4 text-marca-texto">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="text-2xl font-bold">Etiqueta <span className="text-marca-rosa">Simplificada</span></h1>
-            <p className="text-sm text-white/75">Uma etiqueta por pedido • envio + lista Shopee em uma folha • processamento no seu navegador</p>
+            <p className="text-sm text-marca-suave">Uma etiqueta por pedido • envio + lista Shopee em uma folha • processamento no seu navegador</p>
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <button className="botao-topo" onClick={() => setModal('historico')}>Histórico</button>
             <button className="botao-topo" onClick={() => setModal('printnode')}>PrintNode…</button>
+            <div className="flex gap-1" role="group" aria-label="Tema">
+              <Button variant="outline" className="botao-topo" aria-pressed={tema === 'escuro'} onClick={() => mudarTema('escuro')}><Moon />Escuro</Button>
+              <Button variant="outline" className="botao-topo" aria-pressed={tema === 'claro'} onClick={() => mudarTema('claro')}><Sun />Claro</Button>
+            </div>
           </div>
         </div>
       </header>
@@ -272,22 +327,23 @@ export default function EtiquetaSimplificada() {
         <div className="flex flex-wrap items-center gap-2">
           <input ref={entrada} type="file" accept=".txt,.zpl,text/plain" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) abrir(f); e.target.value = ''; }} />
           <button className="botao-principal" disabled={ocupado} onClick={() => entrada.current?.click()}>1. Abrir TXT / ZPL</button>
-          <button className="botao-principal mr-4" disabled={!podeExportar} onClick={() => exportar(exportaveis(selecionados), 'txt')}>2. Salvar lote TXT</button>
-          <button className="botao" disabled={!podeExportar} onClick={() => exportar(exportaveis(selecionados), 'pdf')}>Salvar lote PDF</button>
-          <button className="botao" disabled={!podeExportar || enviando} onClick={() => imprimirPrintNode(exportaveis(selecionados))}>{enviando ? 'Enviando…' : 'Imprimir via PrintNode'}</button>
-          <button className="botao" disabled={ocupado || !atual || !pronto(atual)} onClick={() => exportar(exportaveis([atual]), 'png')}>Salvar PNG deste pedido</button>
+          <button className="botao-principal mr-4" disabled={!podeExportar} onClick={() => salvarSelecao('txt')}>2. Salvar lote TXT</button>
+          <button className="botao" disabled={!podeExportar} onClick={() => salvarSelecao('pdf')}>Salvar lote PDF</button>
+          <button className="botao" disabled={!podeExportar || enviando} onClick={() => salvarSelecao('printnode')}>{enviando ? 'Enviando…' : 'Imprimir via PrintNode'}</button>
+          <button className="botao" disabled={ocupado || !atual || !pronto(atual)} onClick={() => exportar(exportaveis([atual]), 'png')}>PNG</button>
+          {!!pedidos.length && <Button variant="outline" className="botao" disabled={ocupado || enviando} onClick={fecharLote}><X />Fechar lote</Button>}
           {arquivo && <span className="ml-auto truncate text-sm text-marca-suave">Arquivo: <b>{arquivo}</b></span>}
         </div>
 
         {aviso && (
-          <div className={`flex items-start justify-between gap-4 rounded border px-4 py-3 text-sm ${aviso.tipo === 'erro' ? 'border-red-200 bg-[#FDE2E4] text-[#7A1027]' : 'border-marca-borda bg-marca-lilas text-marca-escuro'}`}>
+          <div className={`flex items-start justify-between gap-4 rounded border px-4 py-3 text-sm ${aviso.tipo === 'erro' ? 'border-error bg-error-surface text-error' : 'border-marca-borda bg-marca-lilas text-marca-escuro'}`}>
             <span className="whitespace-pre-line">{aviso.texto}</span>
             <button onClick={() => setAviso(null)} aria-label="Fechar aviso">×</button>
           </div>
         )}
 
         {ocupado && (
-          <div className="rounded border border-marca-borda bg-white px-4 py-3">
+          <div className="rounded border border-marca-borda bg-surface px-4 py-3">
             <div className="mb-2 text-sm text-marca-roxo">{progresso.etapa}</div>
             <div className="h-2 overflow-hidden rounded bg-marca-lilas">
               <div className="h-full bg-marca-roxo transition-all" style={{ width: `${progresso.total ? (progresso.feito / progresso.total) * 100 : 0}%` }} />
@@ -296,7 +352,7 @@ export default function EtiquetaSimplificada() {
         )}
 
         <section className="cartao">
-          <h2 className="cartao-titulo">Saída</h2>
+          <h2 className="cartao-titulo">Ajustes <span className="ml-2 font-normal normal-case text-marca-suave">{orientacao === 'horizontal-rolo' ? 'Girado 10×15' : orientacao === 'vertical' ? 'Vertical' : 'Horizontal'} • {dpi} DPI • {gerarResumo ? 'com resumo' : 'sem resumo'} • {numerar ? 'numeradas' : 'sem numeração'}</span></h2>
           <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
             <span className="text-sm font-semibold">Orientação</span>
             {(Object.keys(ORIENTACOES) as Orientacao[]).map((o) => (
@@ -325,14 +381,16 @@ export default function EtiquetaSimplificada() {
               <input type="checkbox" className="accent-marca-roxo" checked={gerarResumo} onChange={(e) => setGerarResumo(e.target.checked)} />
               Gerar resumo (.txt) ao salvar
             </label>
+            <label className="flex items-center gap-2"><input type="checkbox" className="accent-marca-roxo" checked={numerar} onChange={(e) => mudarNumeracao(e.target.checked)} />Numerar</label>
+            <label className="flex items-center gap-2"><input type="checkbox" className="accent-marca-roxo" checked={agrupada} onChange={(e) => setAgrupada(e.target.checked)} />Agrupada por produto</label>
           </div>
           {orientacao === 'horizontal-rolo' && (
-            <p className="mt-3 text-sm text-[#7A1027]">
+            <p className="mt-3 text-sm text-error">
               Girado: etiqueta reduzida a 2/3 para térmica de 4" com rolo 10×15. Código de rastreio e QR codes legíveis; o código de barras da NF-e (44 dígitos) não foi lido nos testes — os números continuam impressos. Gire o rolo 90° para a esquerda para ler.
             </p>
           )}
           {orientacao === 'horizontal' && (
-            <p className="mt-3 text-sm text-[#7A1027]">Atenção: 1728 pontos de largura não cabem em térmica de 4" (sai só metade do envio). Use impressora comum (PDF em A4, 100%) ou o modo girado.</p>
+            <p className="mt-3 text-sm text-error">Atenção: 1728 pontos de largura não cabem em térmica de 4" (sai só metade do envio). Use impressora comum (PDF em A4, 100%) ou o modo girado.</p>
           )}
         </section>
 
@@ -353,16 +411,16 @@ export default function EtiquetaSimplificada() {
                 onChange={(e) => atualizar(indice, { top: Number(e.target.value), resultado: null, erro: 'Atualize a prévia após editar.' })} />
               <button className="botao" disabled={ocupado} onClick={atualizarPrevia}>Atualizar prévia</button>
             </div>
-            <p className={`mt-3 text-sm ${atual.erro ? 'text-[#7A1027]' : 'text-marca-roxo'}`}>
+            <p className={`mt-3 text-sm ${atual.erro ? 'text-error' : 'text-marca-roxo'}`}>
               {atual.erro || `${destaqueQuantidade(atual.controle?.resumo ?? '') ? destaqueQuantidade(atual.controle?.resumo ?? '') + ' • ' : ''}Pronto para salvar. Você pode revisar ou corrigir este pedido se necessário.`}
             </p>
           </section>
         )}
 
-        <section className="rounded-lg border border-marca-borda bg-white">
+        <section className="rounded-lg border border-marca-borda bg-surface">
           <nav className="flex flex-wrap border-b border-marca-borda bg-marca-lilas">
             {ABAS.map(([k, t]) => (
-              <button key={k} className={`px-4 py-2 text-sm font-semibold ${aba === k ? 'border-b-2 border-marca-roxo bg-white text-marca-roxo' : 'text-marca-suave hover:text-marca-escuro'}`} onClick={() => setAba(k)}>{t}</button>
+              <button key={k} className={`px-4 py-2 text-sm font-semibold ${aba === k ? 'border-b-2 border-marca-roxo bg-surface text-marca-roxo' : 'text-marca-suave hover:text-marca-escuro'}`} onClick={() => setAba(k)}>{t}</button>
             ))}
           </nav>
           <div className="p-4">
@@ -370,7 +428,7 @@ export default function EtiquetaSimplificada() {
               <TabelaLote pedidos={pedidos} ocupado={ocupado} indice={indice} escolher={escolher}
                 alternar={(i) => atualizar(i, { selecionado: !pedidos[i].selecionado })}
                 abrirPedido={(i) => { setIndice(i); setAba('etiqueta'); }}
-                abrirArquivo={() => entrada.current?.click()} arrastando={arrastando} />
+                abrirArquivo={() => entrada.current?.click()} arrastando={arrastando} filtro={filtro} mudarFiltro={setFiltro} />
             )}
             {aba === 'etiqueta' && <Previa imagem={atual?.resultado ?? null} vazio={atual ? atual.erro || 'Gerando…' : 'Abra um arquivo para ver a prévia.'} />}
             {aba === 'envio' && <Previa imagem={atual?.envio ?? null} vazio="Abra um arquivo." />}
@@ -384,9 +442,9 @@ export default function EtiquetaSimplificada() {
         </section>
       </main>
 
-      <footer className="border-t border-marca-rosa bg-white px-6 py-2 text-sm">
+      <footer className="border-t border-marca-rosa bg-surface px-6 py-2 text-sm">
         <div className="mx-auto flex max-w-7xl flex-wrap justify-between gap-2">
-          <span>{status}</span>
+          <span>{status}{semNumero > 0 && ` ${semNumero} etiqueta(s) ficaram sem número por falta de área branca livre.`}</span>
           <span className="text-marca-suave">Imprima em tamanho real (100%)</span>
         </div>
       </footer>
@@ -397,9 +455,9 @@ export default function EtiquetaSimplificada() {
   );
 }
 
-function TabelaLote({ pedidos, ocupado, indice, escolher, alternar, abrirPedido, abrirArquivo, arrastando }: {
+function TabelaLote({ pedidos, ocupado, indice, escolher, alternar, abrirPedido, abrirArquivo, arrastando, filtro, mudarFiltro }: {
   pedidos: Pedido[]; ocupado: boolean; indice: number; escolher: (m: 'all' | 'new' | 'ready' | 'none') => void;
-  alternar: (i: number) => void; abrirPedido: (i: number) => void; abrirArquivo: () => void; arrastando: boolean;
+  alternar: (i: number) => void; abrirPedido: (i: number) => void; abrirArquivo: () => void; arrastando: boolean; filtro: FiltroLote; mudarFiltro: (f: FiltroLote) => void;
 }) {
   if (!pedidos.length)
     return (
@@ -415,14 +473,11 @@ function TabelaLote({ pedidos, ocupado, indice, escolher, alternar, abrirPedido,
         <button className="botao" disabled={ocupado} onClick={() => escolher('all')}>Selecionar todos</button>
         <button className="botao" disabled={ocupado} onClick={() => escolher('new')}>Somente novos</button>
         <button className="botao" disabled={ocupado} onClick={() => escolher('ready')}>Somente prontos</button>
-        <button className="botao" disabled={ocupado} onClick={() => escolher('none')}>Limpar seleção</button>
+        <button className="botao" disabled={ocupado} onClick={() => escolher('none')}>Desmarcar</button>
         <span className="ml-auto text-xs text-marca-suave">Clique em Incluir para marcar/desmarcar • duplo clique abre o pedido</span>
       </div>
       <div className="mb-2 flex flex-wrap gap-2 text-xs">
-        <span className="rounded bg-[#FFF2CC] px-2 py-0.5">Mais de 1 unidade</span>
-        <span className="rounded bg-[#F1E4EF] px-2 py-0.5 text-marca-escuro">Já exportada / repetida</span>
-        <span className="rounded bg-[#FDE2E4] px-2 py-0.5 text-[#7A1027]">Erro ou pendente</span>
-        <span className="rounded border border-marca-borda px-2 py-0.5 text-[#8C7F8A]">Desmarcada</span>
+        {FILTROS.map(({ id, nome }) => <Button key={id} variant="outline" size="sm" aria-pressed={filtro === id} className={`legenda legenda-${id}`} onClick={() => mudarFiltro(alternarFiltro(filtro, id))}>{nome} ({pedidos.filter((p) => correspondeFiltro(p, id)).length})</Button>)}
       </div>
       <div className="max-h-[55vh] overflow-auto rounded border border-marca-borda">
         <table className="w-full text-sm">
@@ -431,15 +486,16 @@ function TabelaLote({ pedidos, ocupado, indice, escolher, alternar, abrirPedido,
           </thead>
           <tbody>
             {pedidos.map((p, i) => {
+              if (!correspondeFiltro(p, filtro)) return null;
               const alerta = destaqueQuantidade(p.controle?.resumo ?? '');
-              const cor = p.erro ? 'bg-[#FDE2E4] text-[#7A1027]' : !p.selecionado ? 'text-[#8C7F8A]' : repetida(p.situacao) ? 'bg-[#F1E4EF] text-marca-escuro' : alerta ? 'bg-[#FFF2CC]' : '';
+              const cor = p.erro ? 'bg-error-surface text-error' : !p.selecionado ? 'text-marca-suave' : repetida(p.situacao) ? 'bg-repeat-surface text-marca-escuro' : alerta ? 'bg-quantity-surface' : '';
               let situacao: string = p.situacao;
               if (p.erro) situacao += ' • ' + p.erro;
               else if (p.controle?.aviso) situacao += ' • Observação de OCR';
               return (
                 <tr key={i} className={`border-t border-marca-borda ${cor} ${i === indice ? 'outline outline-2 -outline-offset-2 outline-marca-rosa' : ''}`} onDoubleClick={() => abrirPedido(i)}>
                   <td className="p-2 text-center">
-                    <button disabled={ocupado} className="rounded border border-marca-borda bg-white px-2 py-0.5 text-xs font-semibold" onClick={() => alternar(i)}>{p.selecionado ? 'Sim' : 'Não'}</button>
+                    <button disabled={ocupado} className="rounded border border-marca-borda bg-surface px-2 py-0.5 text-xs font-semibold" onClick={() => alternar(i)}>{p.selecionado ? 'Sim' : 'Não'}</button>
                   </td>
                   <td className="p-2 text-center">{i + 1}</td>
                   <td className="p-2 font-mono">{p.controle?.pedido || ''}</td>
@@ -449,6 +505,7 @@ function TabelaLote({ pedidos, ocupado, indice, escolher, alternar, abrirPedido,
                 </tr>
               );
             })}
+            {!pedidos.some((p) => correspondeFiltro(p, filtro)) && <tr><td colSpan={6} className="p-6 text-center text-marca-suave">Nenhum pedido nesta condição.</td></tr>}
           </tbody>
         </table>
       </div>

@@ -67,11 +67,11 @@ export function PrintNodeConfig({ fechar }: { fechar: () => void }) {
 
 export function Modal({ titulo, fechar, children, largo }: { titulo: string; fechar: () => void; children: React.ReactNode; largo?: boolean }) {
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onMouseDown={(e) => e.target === e.currentTarget && fechar()}>
-      <div className={`max-h-[92vh] w-full overflow-auto rounded-lg bg-white shadow-xl ${largo ? 'max-w-6xl' : 'max-w-xl'}`}>
-        <div className="flex items-center justify-between border-b-4 border-marca-rosa bg-marca-escuro px-5 py-3 text-white">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-overlay p-4" onMouseDown={(e) => e.target === e.currentTarget && fechar()}>
+      <div className={`max-h-[92vh] w-full overflow-auto rounded-lg bg-surface shadow-xl ${largo ? 'max-w-6xl' : 'max-w-xl'}`}>
+        <div className="flex items-center justify-between border-b-4 border-marca-rosa bg-surface px-5 py-3 text-marca-texto">
           <h2 className="text-lg font-bold">{titulo}</h2>
-          <button className="text-2xl leading-none text-white/80 hover:text-white" onClick={fechar} aria-label="Fechar">×</button>
+          <button className="text-2xl leading-none text-marca-suave hover:text-marca-texto" onClick={fechar} aria-label="Fechar">×</button>
         </div>
         <div className="p-5">{children}</div>
       </div>

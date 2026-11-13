@@ -42,14 +42,32 @@
   --font-sans: "Segoe UI", system-ui, Arial, sans-serif;
 }
 
-@utility botao { @apply rounded border border-marca-borda bg-white px-3 py-2 text-sm font-semibold text-marca-escuro hover:bg-marca-lilas disabled:cursor-not-allowed disabled:bg-[#E6DDE4] disabled:text-[#9A8A97]; }
-@utility botao-principal { @apply rounded bg-marca-roxo px-4 py-2 text-sm font-semibold text-white hover:bg-marca-hover disabled:cursor-not-allowed disabled:bg-[#E6DDE4] disabled:text-[#9A8A97]; }
-@utility botao-topo { @apply rounded border border-white/30 px-3 py-1.5 text-sm font-semibold text-white hover:bg-white/10; }
-@utility campo { @apply rounded border border-marca-borda bg-white px-2 py-1.5 outline-none focus:border-marca-roxo focus:ring-1 focus:ring-marca-roxo disabled:bg-[#F1ECF0]; }
-@utility cartao { @apply rounded-lg border border-marca-borda bg-white p-4; }
+@utility botao { @apply rounded border border-marca-borda bg-surface px-3 py-2 text-sm font-semibold text-marca-escuro hover:bg-marca-lilas disabled:cursor-not-allowed disabled:opacity-50; }
+@utility botao-principal { @apply rounded bg-action px-4 py-2 text-sm font-semibold text-action-foreground hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50; }
+@utility botao-topo { @apply rounded border border-marca-borda bg-surface px-3 py-1.5 text-sm font-semibold text-marca-texto hover:bg-marca-lilas; }
+@utility campo { @apply rounded border border-marca-borda bg-surface px-2 py-1.5 outline-none focus:border-marca-roxo focus:ring-1 focus:ring-marca-roxo disabled:opacity-50; }
+@utility cartao { @apply rounded-lg border border-marca-borda bg-surface p-4; }
 @utility cartao-titulo { @apply mb-3 text-sm font-bold uppercase tracking-wide text-marca-roxo; }
 
 @theme inline {
+  --color-surface: var(--surface);
+  --color-action: var(--action);
+  --color-action-foreground: var(--action-foreground);
+  --color-error: var(--error);
+  --color-error-surface: var(--error-surface);
+  --color-repeat-surface: var(--repeat-surface);
+  --color-quantity-surface: var(--quantity-surface);
+  --color-overlay: oklch(0 0 0 / 60%);
+  --color-preview: var(--preview);
+  --color-marca-rosa: var(--store);
+  --color-marca-roxo: var(--store-text);
+  --color-marca-escuro: var(--foreground);
+  --color-marca-fundo: var(--background);
+  --color-marca-texto: var(--foreground);
+  --color-marca-suave: var(--muted-foreground);
+  --color-marca-borda: var(--border);
+  --color-marca-lilas: var(--surface);
+  --color-marca-hover: var(--store-text);
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
@@ -173,3 +191,53 @@
     color: var(--color-foreground);
   }
 }
+
+.etiqueta-app {
+  --background: #0F0F10;
+  --surface: #1A1A1D;
+  --border: #34343A;
+  --foreground: #F2F2F3;
+  --muted-foreground: #A3A3AD;
+  --store: #F2F2F3;
+  --store-text: #F2F2F3;
+  --action: #F2F2F3;
+  --action-foreground: #111113;
+  --error: oklch(0.82 0.13 20);
+  --error-surface: oklch(0.26 0.06 20);
+  --repeat-surface: oklch(0.27 0.04 300);
+  --quantity-surface: oklch(0.29 0.06 90);
+  --preview: oklch(0.23 0 0);
+  --input: var(--border);
+  --ring: var(--foreground);
+  --accent: var(--surface);
+  --accent-foreground: var(--foreground);
+  color-scheme: dark;
+  letter-spacing: 0;
+}
+.etiqueta-app[data-tema="claro"] {
+  --background: #FFFFFF;
+  --surface: #F5F5F7;
+  --border: #DADADF;
+  --foreground: #111113;
+  --muted-foreground: #5C5C66;
+  --store: #111113;
+  --store-text: #111113;
+  --action: #000000;
+  --action-foreground: #FFFFFF;
+  --error: oklch(0.42 0.16 20);
+  --error-surface: oklch(0.94 0.035 20);
+  --repeat-surface: oklch(0.93 0.03 300);
+  --quantity-surface: oklch(0.95 0.06 90);
+  --preview: oklch(0.9 0 0);
+  color-scheme: light;
+}
+.etiqueta-app[data-loja="shopee"] { --store: #EE4D2D; --action: #EE4D2D; --action-foreground: #FFFFFF; --store-text: #EE4D2D; }
+.etiqueta-app[data-tema="claro"][data-loja="shopee"] { --store-text: oklch(0.48 0.18 32); }
+.etiqueta-app[data-loja="mercado-livre"] { --store: #FFE600; --action: #FFE600; --action-foreground: #111113; }
+.etiqueta-app[data-tema="claro"][data-loja="mercado-livre"] { --store-text: #111113; }
+.etiqueta-app[data-loja="tiktok"] { --store: #FE2C55; --action: #FE2C55; --action-foreground: #FFFFFF; }
+.etiqueta-app[data-tema="claro"][data-loja="tiktok"] { --store-text: oklch(0.48 0.19 15); }
+.etiqueta-app [aria-pressed="true"] { border-color: var(--foreground); outline: 1px solid var(--foreground); outline-offset: -1px; }
+.legenda-pendente { background: var(--error-surface); color: var(--error); }
+.legenda-repetida { background: var(--repeat-surface); }
+.legenda-quantidade { background: var(--quantity-surface); }
