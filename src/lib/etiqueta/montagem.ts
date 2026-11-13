@@ -116,7 +116,10 @@ export function juntarHorizontal(envio: Gray, lista: Gray, top: number, sku: str
   drawText(c, skuVal, xDir + Math.floor(lblW) + 6, ySku - Math.floor((fs - 24) / 2), fs, true);
   line(c, xDir, ySku + 50, xDir + maxW, ySku + 50, 0, 2);
 
-  const tabelaY = ySku + 75;
+  // ID do pedido recortado da lista, acima da tabela (como na versão de desktop 12/11).
+  const idLista = crop(horizontal, ...layout.RECORTE_ID_LISTA);
+  paste(c, threshold(idLista, 160), xDir, ySku + 62);
+  const tabelaY = ySku + 62 + idLista.h + 14;
   const dispH = altura - tabelaY - 24;
   const ratio = Math.min(maxW / tabela.w, dispH / tabela.h, 1);
   const tw = Math.round(tabela.w * ratio), th = Math.round(tabela.h * ratio);

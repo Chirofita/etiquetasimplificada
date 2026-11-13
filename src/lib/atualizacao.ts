@@ -1,4 +1,4 @@
-import { Gray, drawText, paste, rotate90, rotate270 } from '@/lib/etiqueta/imagem';
+import { Gray, drawText, paste, rectangle, rotate90, rotate270 } from '@/lib/etiqueta/imagem';
 import { gerarZpl } from '@/lib/etiqueta/zpl';
 import type { Pedido } from '@/lib/etiqueta/lote';
 import { destaqueQuantidade } from '@/lib/etiqueta/quantidade';
@@ -55,6 +55,7 @@ export function imagemNumerada(imagem: Gray, numero: NumeroEtiqueta | null): Gra
   if (!numero) return imagem;
   const painel = new Gray(numero.w, numero.h);
   drawText(painel, numero.texto, 6, 6, numero.tamanho, true);
+  rectangle(painel, 0, 0, numero.w - 1, numero.h - 1, { outline: 0, width: 2 });
   const out = imagem.clone();
   if (numero.girada) paste(out, rotate270(painel), imagem.w - numero.y - numero.h, numero.x);
   else paste(out, painel, numero.x, numero.y);
@@ -67,6 +68,6 @@ export function zplNumerado(imagem: Gray, numero: NumeroEtiqueta | null): string
   const y = numero.girada ? numero.x : numero.y;
   const w = numero.girada ? numero.h : numero.w;
   const h = numero.girada ? numero.w : numero.h;
-  const comandos = `^FO${x},${y}^GB${w},${h},${Math.max(w, h)},W^FS^FO${x + 6},${y + 6}^A0${numero.girada ? 'R' : 'N'},${numero.tamanho},${numero.tamanho}^FD${numero.texto}^FS`;
+  const comandos = `^FO${x},${y}^GB${w},${h},${Math.max(w, h)},W^FS^FO${x},${y}^GB${w},${h},2,B^FS^FO${x + 6},${y + 6}^A0${numero.girada ? 'R' : 'N'},${numero.tamanho},${numero.tamanho}^FD${numero.texto}^FS`;
   return zpl.replace('^XZ', `${comandos}^XZ`);
 }
