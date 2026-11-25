@@ -50,7 +50,8 @@ export default function EtiquetaSimplificada() {
   const [gerarResumo, setGerarResumo] = useState(true);
   const [tema, setTema] = useState<'escuro' | 'claro'>('escuro');
   const [numerar, setNumerar] = useState(true);
-  const [agrupada, setAgrupada] = useState(true); // como no desktop: marcada por padrão e lembrada
+  // Sempre ativa ao abrir (como no desktop): dá para desmarcar num lote; na próxima abertura volta marcada.
+  const [agrupada, setAgrupada] = useState(true);
   const [filtro, setFiltro] = useState<FiltroLote>('');
   const [salvos, setSalvos] = useState<Set<number>>(new Set());
   const [semNumero, setSemNumero] = useState(0);
@@ -60,7 +61,6 @@ export default function EtiquetaSimplificada() {
     try {
       setTema(localStorage.getItem('tema') === 'claro' ? 'claro' : 'escuro');
       setNumerar(localStorage.getItem('numerar') !== 'false');
-      setAgrupada(localStorage.getItem('agrupada') !== 'false');
     } catch { /* armazenamento indisponível: manter padrões */ }
     setLetrasTotal(letras.padrao().tamanho);
   }, []);
@@ -445,7 +445,7 @@ export default function EtiquetaSimplificada() {
             </label>
             <label className="flex items-center gap-2"><input type="checkbox" className="accent-marca-roxo" checked={numerar} onChange={(e) => mudarNumeracao(e.target.checked)} />Numerar</label>
             <label className="flex items-center gap-2" title="Por SKU e tamanho em ordem lógica (PP, P, M, G, GG... / 34, 36, 38...); pedidos com vários produtos no fim">
-              <input type="checkbox" className="accent-marca-roxo" checked={agrupada} onChange={(e) => { setAgrupada(e.target.checked); try { localStorage.setItem('agrupada', String(e.target.checked)); } catch { /* escolha nesta sessão */ } }} />
+              <input type="checkbox" className="accent-marca-roxo" checked={agrupada} onChange={(e) => setAgrupada(e.target.checked)} />
               Agrupada por produto (SKU e tamanho)
             </label>
           </div>
