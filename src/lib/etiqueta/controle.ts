@@ -2,7 +2,7 @@
 import { Gray, crop, inkBBox, rotate270 } from './imagem';
 import * as layout from './layout';
 import { ampliar, ocr } from './ocr';
-import { extrairId, normalizarId } from './identificacao';
+import { aprenderId, conferirParFinais, extrairId, leiturasDoLado, lerPorLetras, linhasDoId, normalizarId, textoDoFinal } from './identificacao';
 import { destaqueQuantidade, extrairQnt, prepararQnt } from './quantidade';
 import { sha256Hex } from './identidade';
 import * as letras from './letras';
@@ -46,9 +46,12 @@ export async function lerSku(horizontal: Gray): Promise<string> {
   return valores.join(' | ');
 }
 
-async function idDoDocumento(recorte: Gray, documento: Gray) {
+async function idDoDocumento(recorte: Gray, documento: Gray, linha: Gray | null = null) {
   const direto = normalizarId((await ocr(ampliar(recorte, 2), 'id')).texto);
   if (direto) return direto;
+  // As letras do ID, aprendidas de IDs já lidos, leem de forma exata — e na hora, sem outro OCR (como no desktop).
+  const porLetras = lerPorLetras(linha);
+  if (porLetras) return porLetras;
   // Reserva: página inteira, procurando a legenda "Pedido" / "ID do pedido".
   const { linhas } = await ocr(ampliar(documento, 1, 10), 'pagina');
   return extrairId(linhas);
@@ -62,8 +65,9 @@ export async function lerControle(envio: Gray, lista: Gray, sku = ''): Promise<C
   if (linhas.length < 2) throw new Error('Tabela não localizada para relatório.');
 
   const destinatarioP = ocr(ampliar(crop(envio, ...layout.RECORTE_DESTINATARIO), 3), 'bloco');
-  const idEnvioP = idDoDocumento(crop(envio, ...layout.RECORTE_ID_ENVIO), envio);
-  const idListaP = idDoDocumento(crop(tabela, ...layout.RECORTE_ID_LISTA), tabela);
+  const linhasId = linhasDoId(envio, tabela);
+  const idEnvioP = idDoDocumento(crop(envio, ...layout.RECORTE_ID_ENVIO), envio, linhasId[0]);
+  const idListaP = idDoDocumento(crop(tabela, ...layout.RECORTE_ID_LISTA), tabela, linhasId[1]);
   const celulasP: Promise<string>[] = [];
   const recortes: Gray[] = []; // as células originais (sem ampliar): o dicionário de letras lê estas
   for (let i = 0; i + 1 < linhas.length; i++) {
@@ -116,20 +120,31 @@ export async function lerControle(envio: Gray, lista: Gray, sku = ''): Promise<C
 
   const avisos: string[] = [];
   if (incompletos.length) avisos.push(`O OCR leu só parte de: ${incompletos.join(', ')}. Confira na aba Lista original.`);
+  // O ID só confirma que envio e lista são do mesmo pedido, pelos últimos caracteres (como no desktop). Envio e lista
+  // com o mesmo ID lido ensinam as letras do ID.
+  aprenderId(linhasId, [idEnvio, idLista]);
+  const ladoEnvio = leiturasDoLado(idEnvio, linhasId[0]), ladoLista = leiturasDoLado(idLista, linhasId[1]);
+  const par = conferirParFinais(ladoEnvio, ladoLista);
+  const finais = [ladoEnvio, ladoLista].map((lado) => [...new Set(lado.map((l) => textoDoFinal(l.final)))].sort().join(' / ') || 'não lido');
   let pedido = idEnvio;
   if (!pedido && idLista) {
     pedido = idLista;
     avisos.push('ID lido na lista; não foi possível confirmar a leitura no envio.');
   }
+  if (par === 'nao_confirmado')
+    avisos.push(`Par envio/lista não confirmado: final do ID no envio ${finais[0]}, na lista ${finais[1]}. Confira o ID impresso na declaração e clique em Conferido (F2).`);
+  else if (par === 'provavel')
+    avisos.push(`Par envio/lista não confirmado: o final do ID difere só por letras parecidas (envio ${finais[0]}, lista ${finais[1]}). Confira o ID impresso na declaração e clique em Conferido (F2).`);
   if (!pedido || !limpar(destinatario) || rows.some((r) => r.quantidade === 'NÃO LIDA' || r.sku === 'NÃO LIDO'))
     avisos.push('Há campos não reconhecidos; você pode corrigir os dados de controle.');
-  if (pedido !== idLista)
-    avisos.push(`ID lido no envio (${idEnvio || 'NÃO LIDO'}) difere da lista (${idLista || 'NÃO LIDO'}). Confira a leitura e o par de etiquetas.`);
+  if (par === 'diferente')
+    avisos.push(`ID lido no envio (${idEnvio || 'NÃO LIDO'}) difere da lista (${idLista || 'NÃO LIDO'}). Confira se a lista é deste envio.`);
   return {
     pedido,
     destinatario: limpar(destinatario),
     resumo: rows.map((r) => `${r.sku} | ${r.quantidade} | ${r.produto} | ${r.variacao}`).join('\n'),
     aviso: avisos.join(' '),
+    par,
   };
 }
 
