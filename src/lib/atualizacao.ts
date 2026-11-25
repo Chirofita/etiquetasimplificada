@@ -1,4 +1,4 @@
-import { Gray, drawText, paste, rectangle, rotate90, rotate270 } from '@/lib/etiqueta/imagem';
+import { Gray, crop, drawText, inkBBox, rotate90, rotate270, textLength, threshold } from '@/lib/etiqueta/imagem';
 import { gerarZpl } from '@/lib/etiqueta/zpl';
 import type { Pedido } from '@/lib/etiqueta/lote';
 import { destaqueQuantidade } from '@/lib/etiqueta/quantidade';
@@ -55,6 +55,9 @@ export function ordemDeSaida<T extends { sku: string }>(items: T[], agrupada: bo
   return agrupada ? [...items].sort((a, b) => a.sku.localeCompare(b.sku, 'pt-BR', { numeric: true })) : [...items];
 }
 
+// Número da etiqueta no lote ("1/100") — como no programa de desktop (numeracao.py): no canto superior direito na
+// posição de leitura (nas giradas, o canto de quem lê com o rolo virado), sem moldura, só em área toda branca; sem
+// espaço livre, a etiqueta sai sem número. O número é desenhado na própria imagem (TXT, PDF e PrintNode iguais).
 export interface NumeroEtiqueta {
   texto: string;
   x: number;
@@ -64,40 +67,50 @@ export interface NumeroEtiqueta {
   tamanho: number;
   girada: boolean;
 }
+const MARGEM_NUMERO = 3;
+
+/** Desenho do texto (só a tinta, sem sobras), em negrito. Usa canvas; os testes passam uma medida própria. */
+function desenhoDoNumero(texto: string, tamanho: number): Gray {
+  const p = new Gray(Math.ceil(textLength(texto, tamanho, true)) + 8, Math.ceil(tamanho * 1.4) + 8);
+  drawText(p, texto, 2, 2, tamanho, true);
+  const caixa = inkBBox(p, 128);
+  return caixa ? threshold(crop(p, ...caixa)) : new Gray(1, 1);
+}
+export type Medida = (texto: string, tamanho: number) => { w: number; h: number };
+const medirComCanvas: Medida = (texto, tamanho) => {
+  const d = desenhoDoNumero(texto, tamanho);
+  return { w: d.w, h: d.h };
+};
+
+function livre(im: Gray, x0: number, y0: number, x1: number, y1: number) {
+  for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) if (x >= im.w || y >= im.h || im.d[y * im.w + x] < 250) return false;
+  return true;
+}
+
 // O espaço é validado na orientação de leitura, nunca sobre códigos, texto ou linhas.
-export function planejarNumero(imagem: Gray, posicao: number, total: number, girada = false): NumeroEtiqueta | null {
-  const im = girada ? rotate90(imagem) : imagem;
+export function planejarNumero(imagem: Gray, posicao: number, total: number, girada = false, medir: Medida = medirComCanvas): NumeroEtiqueta | null {
+  const vista = girada ? rotate90(imagem) : imagem;
   const texto = `${posicao}/${total}`;
-  const tamanho = 24, margem = 16, padding = 6;
-  const w = texto.length * tamanho + padding * 2, h = 42;
-  const x = im.w - margem - w;
-  if (x < margem) return null;
-  for (let y = margem; y <= Math.min(140, im.h - margem - h); y += 2) {
-    let branca = true;
-    for (let j = y; branca && j < y + h; j++)
-      for (let i = x; i < x + w; i++)
-        if (im.get(i, j) !== 255) { branca = false; break; }
-    if (branca) return { texto, x, y, w, h, tamanho, girada };
-  }
+  const tamanho = Math.max(20, Math.round(vista.w * 0.018)); // ~3 mm impresso no rolo 10×15
+  const { w, h } = medir(texto, tamanho);
+  // Primeiro canto branco perto do topo-direito (de cima para baixo, da direita para a esquerda), longe da borda.
+  const inicioX = vista.w - w - Math.max(12, Math.round(vista.w * 0.02));
+  const limiteX = Math.max(0, Math.floor((vista.w * 2) / 3) - w);
+  const limiteY = Math.max(1, Math.floor(vista.h / 6));
+  for (let y = Math.max(4, Math.round(vista.h * 0.008)); y < limiteY; y += 2)
+    for (let x = inicioX; x > limiteX; x -= 6) {
+      const [x0, y0] = [x - MARGEM_NUMERO, y - MARGEM_NUMERO];
+      if (x0 >= 0 && y0 >= 0 && livre(vista, x0, y0, x + w + MARGEM_NUMERO, y + h + MARGEM_NUMERO)) return { texto, x, y, w, h, tamanho, girada };
+    }
   return null;
 }
 export function imagemNumerada(imagem: Gray, numero: NumeroEtiqueta | null): Gray {
   if (!numero) return imagem;
-  const painel = new Gray(numero.w, numero.h);
-  drawText(painel, numero.texto, 6, 6, numero.tamanho, true);
-  rectangle(painel, 0, 0, numero.w - 1, numero.h - 1, { outline: 0, width: 2 });
-  const out = imagem.clone();
-  if (numero.girada) paste(out, rotate270(painel), imagem.w - numero.y - numero.h, numero.x);
-  else paste(out, painel, numero.x, numero.y);
-  return out;
+  const vista = numero.girada ? rotate90(imagem) : imagem.clone();
+  const d = desenhoDoNumero(numero.texto, numero.tamanho);
+  for (let j = 0; j < d.h; j++) for (let i = 0; i < d.w; i++) if (d.d[j * d.w + i] < 128) vista.set(numero.x + i, numero.y + j, 0);
+  return numero.girada ? rotate270(vista) : vista;
 }
 export function zplNumerado(imagem: Gray, numero: NumeroEtiqueta | null): string {
-  const zpl = gerarZpl(imagem);
-  if (!numero) return zpl;
-  const x = numero.girada ? imagem.w - numero.y - numero.h : numero.x;
-  const y = numero.girada ? numero.x : numero.y;
-  const w = numero.girada ? numero.h : numero.w;
-  const h = numero.girada ? numero.w : numero.h;
-  const comandos = `^FO${x},${y}^GB${w},${h},${Math.max(w, h)},W^FS^FO${x},${y}^GB${w},${h},2,B^FS^FO${x + 6},${y + 6}^A0${numero.girada ? 'R' : 'N'},${numero.tamanho},${numero.tamanho}^FD${numero.texto}^FS`;
-  return zpl.replace('^XZ', `${comandos}^XZ`);
+  return gerarZpl(imagemNumerada(imagem, numero));
 }

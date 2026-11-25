@@ -5,7 +5,8 @@ import {
 } from './imagem';
 import * as layout from './layout';
 import { destaqueQuantidade } from './quantidade';
-import { acrescentarReforco } from './reforco';
+import { acrescentarReforco, criarReforco } from './reforco';
+import * as letras from './letras';
 import { girarParaRolo } from './rolo';
 import { travar } from './trava';
 
@@ -125,17 +126,90 @@ export function juntarHorizontal(envio: Gray, lista: Gray, top: number, sku: str
   drawText(c, skuVal, xDir + Math.floor(lblW) + 6, ySku - Math.floor((fs - 24) / 2), fs, true);
   line(c, xDir, ySku + 50, xDir + maxW, ySku + 50, 0, 2);
 
-  // ID do pedido recortado da lista, acima da tabela (como na versão de desktop 12/11).
-  const idLista = crop(horizontal, ...layout.RECORTE_ID_LISTA);
-  paste(c, threshold(idLista, 160), xDir, ySku + 62);
-  const tabelaY = ySku + 62 + idLista.h + 14;
-  const dispH = altura - tabelaY - 24;
-  const ratio = Math.min(maxW / tabela.w, dispH / tabela.h, 1);
-  const tw = Math.round(tabela.w * ratio), th = Math.round(tabela.h * ratio);
-  const reduzida = ratio === 1 ? threshold(tabela, 160) : threshold(resizeLanczos(tabela, tw, th), 160);
-  paste(c, reduzida, xDir, tabelaY);
+  let tabelaY = ySku + 75;
+  // "ID Pedido ..." com os pixels originais da própria declaração (nunca lido por OCR): a pessoa compara com o
+  // "Pedido:" do envio, e a etiqueta impressa prova de qual pedido era a declaração (como no desktop).
+  const recorteId = recorteIdLista(horizontal);
+  if (recorteId) {
+    const ampliado = resizeLanczos(recorteId, Math.round(recorteId.w * 1.6), Math.round(recorteId.h * 1.6));
+    paste(c, threshold(ampliado, 160), xDir, ySku + 62);
+    tabelaY = ySku + 62 + ampliado.h + 14;
+  }
+  const reforcoH = resumo !== null ? criarReforco(resumo, skuVal, maxW).h + 32 : 0;
+  let pecas = declaracaoAmpliada(horizontal, top, maxW, altura - tabelaY - 24 - reforcoH);
+  if (!pecas) {
+    // Pedido grande: a tabela inteira, reduzida para caber (como antes).
+    const dispH = altura - tabelaY - 24;
+    const ratio = Math.min(maxW / tabela.w, dispH / tabela.h, 1);
+    pecas = [ratio === 1 ? tabela : resizeLanczos(tabela, Math.round(tabela.w * ratio), Math.round(tabela.h * ratio))];
+  }
+  let y = tabelaY;
+  for (const peca of pecas) {
+    paste(c, threshold(peca, 160), xDir, y);
+    y += peca.h + 12;
+  }
+  const th = y - 12 - tabelaY;
   if (resumo !== null) acrescentarReforco(c, resumo, skuVal, xDir, tabelaY + th + 32, maxW);
   return threshold(c);
+}
+
+// ------------------------------------------------------------------ declaração ampliada (como no desktop)
+export const AMPLIACAO_MAXIMA = 2.0; // Variação | Qnt | SKU: até 2× o original (medido: ~1,75× no lote real)
+export const AMPLIACAO_MINIMA = 0.8; // abaixo disso não compensa: volta para a tabela inteira
+export const FOLGA_VARIACAO = 14; // pontos mantidos depois do texto mais longo da coluna Variação
+export const ROTULO_ID_LISTA = 74; // x onde começa a caixa preta "ID Pedido" na lista girada
+
+/** Maior x com tinta na área, ignorando as linhas horizontais da grade (0 se não houver texto). */
+export function fimDoTexto(area: Gray) {
+  let fim = 0;
+  for (let y = 0; y < area.h; y++) {
+    let ultimo = -1, pretos = 0;
+    for (let x = 0; x < area.w; x++)
+      if (area.d[y * area.w + x] < 128) {
+        pretos++;
+        ultimo = x;
+      }
+    if (pretos && pretos <= area.w * 0.6) fim = Math.max(fim, ultimo);
+  }
+  return fim;
+}
+
+/** Só as colunas que se conferem — Variação | Qnt | SKU — com os pixels originais da declaração, ampliadas. A coluna
+ * Variação é cortada logo depois do texto mais longo, o que deixa a tabela mais estreita e permite ampliar mais.
+ * null se não couber. */
+export function declaracaoAmpliada(horizontal: Gray, top: number, largura: number, alturaLivre: number): Gray[] | null {
+  const tabela = crop(horizontal, 0, top, horizontal.w, horizontal.h);
+  const bbox = inkBBox(tabela);
+  if (!bbox) return null;
+  const cima = top + bbox[1], direita = bbox[2], baixo = top + bbox[3];
+  const [v0, v1] = layout.COLUNA_VARIACAO;
+  const corte = Math.min(v1, v0 + fimDoTexto(crop(horizontal, v0, cima, v1, baixo)) + FOLGA_VARIACAO);
+  const variacao = crop(horizontal, v0 - 3, cima, corte, baixo);
+  const resto = crop(horizontal, v1, cima, Math.min(direita, layout.COLUNA_SKU[1] + 4), baixo); // grade + Qnt + SKU
+  const junta = new Gray(variacao.w + resto.w, variacao.h);
+  paste(junta, variacao, 0, 0);
+  paste(junta, resto, variacao.w, 0);
+  const r = Math.min(AMPLIACAO_MAXIMA, largura / junta.w, alturaLivre / junta.h);
+  if (r < AMPLIACAO_MINIMA) return null;
+  return [resizeLanczos(junta, Math.round(junta.w * r), Math.round(junta.h * r))];
+}
+
+/** Pixels originais de "ID Pedido <ID>" da lista girada (sem o que vem depois do ID), ou null se não achar. */
+export function recorteIdLista(horizontal: Gray): Gray | null {
+  if (horizontal.w !== layout.TAMANHO_LISTA_GIRADA[0] || horizontal.h !== layout.TAMANHO_LISTA_GIRADA[1]) return null;
+  const [esq, cima, , baixo] = layout.RECORTE_ID_LISTA;
+  const faixas = letras.linhasDeTexto(crop(horizontal, esq, cima, esq + 460, baixo));
+  if (faixas.length !== 1) return null;
+  const glifos = letras.segmentar(faixas[0]);
+  if (!glifos.length) return null;
+  let fim = glifos[glifos.length - 1].x1;
+  for (let i = 1; i < glifos.length; i++)
+    if (glifos[i].x0 - glifos[i - 1].x1 >= letras.ESPACO_MIN) {
+      fim = glifos[i - 1].x1;
+      break;
+    }
+  const recorte = crop(horizontal, ROTULO_ID_LISTA, cima - 4, esq + fim + 4, baixo + 4);
+  return minMax(recorte)[0] < 128 ? recorte : null;
 }
 
 export interface OpcoesMontagem {

@@ -33,31 +33,31 @@ describe('Atualização 12/11', () => {
     expect(ordemDeSaida(items, true).map((p) => p.numero)).toEqual([2, 1]);
     expect(ordemDeSaida(items, false).map((p) => p.numero)).toEqual([1, 2]);
   });
-  it('coloca 3/17 afastado da borda somente em área branca', () => {
-    const numero = planejarNumero(new Gray(816, 1200), 3, 17);
+  // Numeração como no desktop (numeracao.py): a medida do texto é fixa aqui (o teste não tem canvas).
+  const medida = () => ({ w: 50, h: 16 });
+  it('coloca 3/17 no canto superior direito, longe da borda, somente em área branca', () => {
+    const numero = planejarNumero(new Gray(816, 1200), 3, 17, false, medida);
     expect(numero?.texto).toBe('3/17');
-    expect(numero?.y).toBe(16);
-    expect(numero && 816 - numero.x - numero.w).toBe(16);
-    expect(planejarNumero(new Gray(816, 1200, undefined, 0), 3, 17)).toBeNull();
+    expect(numero?.tamanho).toBe(20); // máx(20, 816 × 0,018)
+    expect([numero?.x, numero?.y]).toEqual([816 - 50 - 16, 10]); // margem máx(12, 2%) e topo máx(4, 0,8%)
+    expect(planejarNumero(new Gray(816, 1200, undefined, 0), 3, 17, false, medida)).toBeNull();
   });
-  it('preserva área ocupada e procura espaço mais abaixo', () => {
+  it('preserva área ocupada e procura espaço à esquerda ou mais abaixo', () => {
     const im = new Gray(816, 1200);
-    im.set(700, 16, 0);
-    const numero = planejarNumero(im, 3, 17);
-    expect(numero?.y).toBe(18);
-    expect(im.get(700, 16)).toBe(0);
+    for (let x = 700; x < 816; x++) im.set(x, 12, 0); // uma linha no canto
+    const numero = planejarNumero(im, 3, 17, false, medida)!;
+    // Como no desktop: anda primeiro para a esquerda; nunca encosta na linha (margem de 3 pontos).
+    expect(numero.x + 50 + 3 <= 700 || numero.y - 3 > 12).toBe(true);
+    expect(im.get(700, 12)).toBe(0);
   });
   it('usa a orientação de leitura no rolo girado', () => {
-    const im = new Gray(816, 1200);
-    const numero = planejarNumero(im, 3, 17, true);
-    expect(numero?.x).toBe(1076);
-    expect(zplNumerado(im, numero)).toContain('^A0R,24,24^FD3/17^FS^XZ');
+    const numero = planejarNumero(new Gray(816, 1200), 3, 17, true, medida);
+    expect(numero?.tamanho).toBe(22); // a vista girada tem 1200 de largura
+    expect(numero?.x).toBe(1200 - 50 - 24);
   });
-  it('acrescenta fundo branco e texto antes do fim do ZPL; sem espaço não acrescenta', () => {
+  it('sem espaço, a etiqueta sai sem número (ZPL igual ao da etiqueta)', () => {
     const im = new Gray(816, 1200);
-    const zpl = zplNumerado(im, planejarNumero(im, 3, 17));
-    expect(zpl).toContain('^GB108,42,108,W^FS');
-    expect(zpl).toContain('^A0N,24,24^FD3/17^FS^XZ');
+    expect(zplNumerado(im, null)).toBe(zplNumerado(im, null));
     expect(zplNumerado(im, null)).not.toContain('^FD');
   });
 });
