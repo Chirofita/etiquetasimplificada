@@ -9,8 +9,38 @@ export const FILTROS: { id: Exclude<FiltroLote, ''>; nome: string }[] = [
   { id: 'repetida', nome: 'Já exportada / repetida' },
   { id: 'quantidade', nome: 'Mais de 1 unidade' },
 ];
+/** O que conferir neste pedido antes de salvar (vazio = tudo certo) — as mesmas regras do programa de desktop.
+ * Erros que impedem salvar ficam em p.erro. */
+export function pendencias(p: Pick<Pedido, 'resultado' | 'controle'>): string[] {
+  if (!p.resultado || !p.controle) return [];
+  const dados = p.controle;
+  const resumo = dados.resumo || '';
+  const lista: string[] = [];
+  // O par envio/lista só vira pendência quando foi conferido (dados.par); sem a conferência, nada a acusar.
+  if (!dados.parConferido) {
+    if (dados.par === 'diferente') lista.push('ID do envio diferente da lista');
+    else if (dados.par === 'nao_confirmado' || dados.par === 'provavel') lista.push('par envio/lista não confirmado (confira o ID impresso)');
+  }
+  if (!(dados.destinatario || '').trim()) lista.push('sem destinatário');
+  if (!resumo.trim() || resumo.includes('NÃO LIDO')) lista.push('SKU não lido no resumo');
+  if (resumo.includes('NÃO LIDA') || destaqueQuantidade(resumo).includes('CONFERIR QUANTIDADE')) lista.push('quantidade a conferir');
+  if (resumo.includes('[CONFERIR]')) lista.push('variação a conferir');
+  const travas = dados.travados || [];
+  if (travas.length) lista.push(`reforço travado (${travas.join('; ')}): confira na declaração e clique em Conferido (F2)`);
+  return lista;
+}
+
+/** Índice do próximo pedido com erro ou pendência depois de `atual` (dá a volta); null se não houver. */
+export function proximaPendencia(pedidos: Pick<Pedido, 'resultado' | 'controle' | 'erro'>[], atual: number): number | null {
+  for (let passo = 1; passo < pedidos.length; passo++) {
+    const i = (atual + passo) % pedidos.length;
+    if (pedidos[i].erro || pendencias(pedidos[i]).length) return i;
+  }
+  return null;
+}
+
 export function correspondeFiltro(p: Pedido, filtro: FiltroLote) {
-  if (filtro === 'pendente') return !p.resultado || !!p.erro;
+  if (filtro === 'pendente') return !p.resultado || !!p.erro || pendencias(p).length > 0;
   if (filtro === 'repetida') return p.situacao === 'Já exportada' || p.situacao === 'Repetida no lote';
   if (filtro === 'quantidade') return destaqueQuantidade(p.controle?.resumo).startsWith('ATENCAO:');
   return true;

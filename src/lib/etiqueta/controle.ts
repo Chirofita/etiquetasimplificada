@@ -5,12 +5,19 @@ import { ampliar, ocr } from './ocr';
 import { extrairId, normalizarId } from './identificacao';
 import { destaqueQuantidade, extrairQnt, prepararQnt } from './quantidade';
 import { sha256Hex } from './identidade';
+import * as letras from './letras';
 
 export interface Controle {
   pedido: string;
   destinatario: string;
   resumo: string; // SKU | QTD | PRODUTO | VARIAÇÃO, uma linha por produto
   aviso: string;
+  /** Campos que a trava tirou do reforço (pendência "reforço travado"); ver trava.ts. */
+  travados?: string[];
+  /** Estado do par envio/lista (confirmado, provavel, diferente, nao_confirmado); ausente = não conferido. */
+  par?: string;
+  /** A pessoa comparou o ID impresso e clicou em Conferido (F2). */
+  parConferido?: boolean;
 }
 
 export const limpar = (t: string) => (t || '').split(/\s+/).filter(Boolean).join(' ');
@@ -52,11 +59,13 @@ export async function lerControle(envio: Gray, lista: Gray, sku = ''): Promise<C
   const idEnvioP = idDoDocumento(crop(envio, ...layout.RECORTE_ID_ENVIO), envio);
   const idListaP = idDoDocumento(crop(tabela, ...layout.RECORTE_ID_LISTA), tabela);
   const celulasP: Promise<string>[] = [];
+  const recortes: Gray[] = []; // as células originais (sem ampliar): o dicionário de letras lê estas
   for (let i = 0; i + 1 < linhas.length; i++) {
     const top = linhas[i], bottom = linhas[i + 1];
     for (const coluna of layout.COLUNAS) {
-      let cel = crop(tabela, coluna[0], top + 2, coluna[1], bottom - 1);
-      if (coluna === layout.COLUNA_QNT) cel = prepararQnt(cel);
+      const original = crop(tabela, coluna[0], top + 2, coluna[1], bottom - 1);
+      recortes.push(original);
+      const cel = coluna === layout.COLUNA_QNT ? prepararQnt(original) : original;
       celulasP.push(inkBBox(cel, 160) ? ocr(ampliar(cel, 3), 'bloco').then((r) => r.texto) : Promise.resolve(''));
     }
   }
@@ -68,9 +77,26 @@ export async function lerControle(envio: Gray, lista: Gray, sku = ''): Promise<C
   ]);
 
   const rows: { produto: string; variacao: string; quantidade: string; sku: string }[] = [];
+  const incompletos: string[] = [];
+  const dicionario = letras.padrao();
+  // Texto exato da célula (letras aprendidas + OCR), ou null se alguma linha ficou sem leitura (como no desktop).
+  const celula = (k: number) => dicionario.lerCelula(recortes[k], (celulas[k] || '').split(/\r?\n/));
   for (let i = 0; i < celulas.length; i += 4) {
-    const [produto, variacao, qtd, rowSku] = celulas.slice(i, i + 4).map(limpar);
-    if (!produto && !variacao && !qtd && !rowSku) continue; // linha vazia entre separadores
+    const [produtoOcr, variacaoOcr, qtd, skuOcr] = celulas.slice(i, i + 4).map(limpar);
+    if (!produtoOcr && !variacaoOcr && !qtd && !skuOcr) continue; // linha vazia entre separadores
+    const numero = rows.length + 1;
+    const produto = celula(i) ?? produtoOcr; // nome longo: o OCR basta para o resumo
+    let variacao = celula(i + 1);
+    if (variacao === null) {
+      // O OCR descarta textos curtos ("GG") e o dicionário ainda não conhece alguma letra: avisa.
+      variacao = `${variacaoOcr} [CONFERIR]`.trim();
+      incompletos.push(`variação do produto ${numero}`);
+    }
+    let rowSku = celula(i + 3);
+    if (rowSku === null) {
+      rowSku = '';
+      incompletos.push(`SKU do produto ${numero}`);
+    }
     rows.push({
       produto: produto.replace(/\|/g, '/'),
       variacao: variacao.replace(/\|/g, '/'),
@@ -78,10 +104,12 @@ export async function lerControle(envio: Gray, lista: Gray, sku = ''): Promise<C
       sku: (rowSku || 'NÃO LIDO').replace(/\|/g, '/'),
     });
   }
+  dicionario.salvar();
   const impressos = sku.split('|').map((v) => v.trim()).filter(Boolean);
   if (impressos.length === rows.length) rows.forEach((r, i) => (r.sku = impressos[i]));
 
   const avisos: string[] = [];
+  if (incompletos.length) avisos.push(`O OCR leu só parte de: ${incompletos.join(', ')}. Confira na aba Lista original.`);
   let pedido = idEnvio;
   if (!pedido && idLista) {
     pedido = idLista;

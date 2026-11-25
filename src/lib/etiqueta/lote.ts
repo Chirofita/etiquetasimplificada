@@ -4,6 +4,9 @@ import { aplicarSku, lerControle, lerSku, type Controle } from './controle';
 import { identificar, type Identidade } from './identidade';
 import { juntar, type Orientacao } from './montagem';
 import type { Situacao } from './historico';
+import { celulas, travados } from './trava';
+import * as layout from './layout';
+import * as letras from './letras';
 
 export interface Pedido {
   numero: number;
@@ -42,9 +45,25 @@ export function montar(p: Pedido, cfg: Configuracao): Pick<Pedido, 'resultado' |
     const resultado = juntar(p.envio, p.lista, {
       top: p.top, sku: p.sku, orientacao: cfg.orientacao, altura: cfg.altura, resumo: controle?.resumo ?? '',
     });
+    // Campos que a trava tirou do reforço: viram a pendência "reforço travado" (como no desktop).
+    if (controle) controle.travados = travados(p.lista, controle.resumo, p.sku);
     return { resultado, erro: '', controle };
   } catch (e) {
     return { resultado: null, erro: (e as Error).message, controle };
+  }
+}
+
+/** Atualizar prévia / Conferido (F2) = conferência humana: o SKU, as variações e as quantidades conferidos ensinam as
+ * letras com peso de confirmação, e a trava passa a aceitar esses valores. Aprender é um extra: nunca atrapalha. */
+export function aprenderConferencia(p: Pedido) {
+  try {
+    const tabela = rotate270(p.lista);
+    const resumo = p.controle ? aplicarSku(p.controle.resumo, p.sku) : '';
+    letras.padrao().aprenderCorrecoes(
+      celulas(tabela, layout.COLUNA_SKU), celulas(tabela, layout.COLUNA_VARIACAO), p.sku, resumo, celulas(tabela, layout.COLUNA_QNT),
+    );
+  } catch {
+    /* sem tabela ou armazenamento: segue sem aprender */
   }
 }
 

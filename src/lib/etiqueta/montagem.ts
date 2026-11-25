@@ -7,6 +7,7 @@ import * as layout from './layout';
 import { destaqueQuantidade } from './quantidade';
 import { acrescentarReforco } from './reforco';
 import { girarParaRolo } from './rolo';
+import { travar } from './trava';
 
 export type Orientacao = 'horizontal' | 'horizontal-rolo' | 'vertical';
 export const ORIENTACOES: Record<Orientacao, string> = {
@@ -77,6 +78,10 @@ export function juntarVertical(envio: Gray, lista: Gray, top: number, sku: strin
   const largura = envio.w - 32;
   tabela = threshold(resizeLanczos(tabela, largura, Math.round((tabela.h * largura) / tabela.w)), 160);
   const compacto = compactar(envio);
+  // Trava (como no desktop): cabeçalho e reforço só mostram o que bate com a leitura exata da declaração.
+  const t = travar(horizontal, resumo ?? '', sku);
+  if (resumo !== null) resumo = t.resumo;
+  sku = t.sku;
   const alerta = destaqueQuantidade(resumo);
   const extra = alerta ? 52 : 0;
   if (compacto.h + tabela.h + extra + 12 > altura)
@@ -97,8 +102,12 @@ export function juntarHorizontal(envio: Gray, lista: Gray, top: number, sku: str
   if (largura < 1728) throw new Error('O formato horizontal exige largura mínima de 1728 pontos.');
   const horizontal = listaGirada(lista);
   const tabela = recortarTabela(horizontal, top);
+  if (!sku.trim()) throw new Error('Informe o SKU antes de gerar a etiqueta.');
+  // Trava (como no desktop): cabeçalho e reforço só mostram o que bate com a leitura exata da declaração.
+  const t = travar(horizontal, resumo ?? '', sku);
+  if (resumo !== null) resumo = t.resumo;
+  sku = t.sku;
   const skuVal = sku.trim();
-  if (!skuVal) throw new Error('Informe o SKU antes de gerar a etiqueta.');
 
   const c = new Gray(largura, altura);
   paste(c, envio, 24, 15);

@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Gray, fromPngBlob, rotate270, toPngBlob } from '@/lib/etiqueta/imagem';
 import { lerZpl } from '@/lib/etiqueta/zpl';
 import { ORIENTACOES, type Orientacao } from '@/lib/etiqueta/montagem';
-import { criarPedidos, montar, processar, type Configuracao, type Pedido } from '@/lib/etiqueta/lote';
+import { aprenderConferencia, criarPedidos, montar, processar, type Configuracao, type Pedido } from '@/lib/etiqueta/lote';
+import * as letras from '@/lib/etiqueta/letras';
 import { classificar, registrar, type RegistroEtiqueta, type Situacao } from '@/lib/etiqueta/historico';
 import { destaqueQuantidade } from '@/lib/etiqueta/quantidade';
 import { montarResumo, type Controle } from '@/lib/etiqueta/controle';
@@ -14,7 +15,7 @@ import { Historico } from '@/components/etiqueta/Historico';
 import { PrintNodeConfig } from '@/components/etiqueta/PrintNodeConfig';
 import { Button } from '@/components/ui/button';
 import { Moon, Sun, X } from 'lucide-react';
-import { FILTROS, alternarFiltro, correspondeFiltro, naoSalvos, ordemDeSaida, planejarNumero, imagemNumerada, zplNumerado, type FiltroLote } from '@/lib/atualizacao';
+import { FILTROS, alternarFiltro, correspondeFiltro, naoSalvos, ordemDeSaida, pendencias, planejarNumero, imagemNumerada, proximaPendencia, zplNumerado, type FiltroLote } from '@/lib/atualizacao';
 
 type Aba = 'lote' | 'etiqueta' | 'envio' | 'lista' | 'controle';
 const ABAS: [Aba, string][] = [
@@ -50,12 +51,24 @@ export default function EtiquetaSimplificada() {
   const [filtro, setFiltro] = useState<FiltroLote>('');
   const [salvos, setSalvos] = useState<Set<number>>(new Set());
   const [semNumero, setSemNumero] = useState(0);
+  const [letrasTotal, setLetrasTotal] = useState(0);
+  const entradaLetras = useRef<HTMLInputElement>(null);
   useEffect(() => {
     try {
       setTema(localStorage.getItem('tema') === 'claro' ? 'claro' : 'escuro');
       setNumerar(localStorage.getItem('numerar') !== 'false');
     } catch { /* armazenamento indisponível: manter padrões */ }
+    setLetrasTotal(letras.padrao().tamanho);
   }, []);
+  async function importarLetras(f: File) {
+    try {
+      const r = letras.importar(await f.text());
+      setLetrasTotal(r.total);
+      setAviso({ tipo: 'ok', texto: `Letras importadas: ${r.novos} desenho(s) novo(s), ${r.total} no total.${pedidos.length ? ' Clique em Reprocessar lote para refazer as travas deste lote.' : ''}` });
+    } catch (e) {
+      setAviso({ tipo: 'erro', texto: `Não foi possível importar as letras: ${(e as Error).message}` });
+    }
+  }
   function mudarTema(valor: 'escuro' | 'claro') {
     setTema(valor);
     try { localStorage.setItem('tema', valor); } catch { /* escolha nesta sessão */ }
@@ -75,6 +88,15 @@ export default function EtiquetaSimplificada() {
     const pendentes = selecionados.filter((p) => !pronto(p)).length;
     if (pendentes && !window.confirm(`${pendentes} pedido(s) selecionados estão com erro ou pendentes.\n\nSalvar ou enviar apenas os prontos?\nEscolha Não / Cancelar para conferir as pendências.`)) {
       setFiltro('pendente'); setAba('lote'); return;
+    }
+    // Prontos, mas com algo a conferir (reforço travado, variação, quantidade...): avisa antes; você decide.
+    const comPendencia = selecionados.filter(pronto).map((p) => ({ n: ref.current.indexOf(p) + 1, lista: pendencias(p) })).filter((x) => x.lista.length);
+    if (comPendencia.length) {
+      let linhas = comPendencia.slice(0, 12).map((x) => `Pedido ${String(x.n).padStart(2, '0')}: ${x.lista.join(', ')}`).join('\n');
+      if (comPendencia.length > 12) linhas += `\n… e mais ${comPendencia.length - 12}`;
+      if (!window.confirm(`${comPendencia.length} pedido(s) selecionado(s) têm algo a conferir:\n\n${linhas}\n\nSalvar mesmo assim?\n(Cancelar = mostrar só os pendentes para conferir)`)) {
+        setFiltro('pendente'); setAba('lote'); return;
+      }
     }
     const items = exportaveis(selecionados.filter(pronto));
     if (formato === 'printnode') await imprimirPrintNode(items);
@@ -181,8 +203,37 @@ export default function EtiquetaSimplificada() {
   function atualizarPrevia() {
     const p = pedidos[indice];
     if (!p) return;
+    aprenderConferencia(p); // clicar é conferência humana: ensina as letras (a trava passa a aceitar)
     atualizar(indice, montar(p, cfg));
+    setLetrasTotal(letras.padrao().tamanho);
   }
+
+  /** Conferido (F2): você conferiu o pedido aberto na declaração. Confirma (como Atualizar prévia, que ensina as
+   * letras e refaz a trava) e abre o próximo pedido pendente, para resolver as pendências em sequência. */
+  function conferido() {
+    const p = ref.current[indice];
+    if (!p || ocupado) return;
+    aprenderConferencia(p);
+    const m = montar(p, cfg);
+    if (m.controle && !m.erro && m.controle.par && m.controle.par !== 'confirmado') m.controle = { ...m.controle, parConferido: true };
+    const novos = ref.current.map((q, k) => (k === indice ? { ...q, ...m } : q));
+    ref.current = novos;
+    setPedidos(novos);
+    setLetrasTotal(letras.padrao().tamanho);
+    if (m.erro) return; // a etiqueta não saiu: fica neste pedido para corrigir
+    const proximo = proximaPendencia(novos, indice);
+    if (proximo === null) setAviso({ tipo: 'ok', texto: 'Conferido. Nenhuma outra pendência no lote.' });
+    else setIndice(proximo);
+  }
+  const conferidoRef = useRef(conferido);
+  conferidoRef.current = conferido;
+  useEffect(() => {
+    const tecla = (e: KeyboardEvent) => {
+      if (e.key === 'F2') { e.preventDefault(); conferidoRef.current(); }
+    };
+    window.addEventListener('keydown', tecla);
+    return () => window.removeEventListener('keydown', tecla);
+  }, []);
 
   function escolher(modo: 'all' | 'new' | 'ready' | 'none') {
     setPedidos((l) => l.map((p) => ({ ...p, selecionado: modo === 'all' || (modo === 'new' && p.situacao === 'Nova') || (modo === 'ready' && pronto(p)) })));
@@ -384,6 +435,13 @@ export default function EtiquetaSimplificada() {
             <label className="flex items-center gap-2"><input type="checkbox" className="accent-marca-roxo" checked={numerar} onChange={(e) => mudarNumeracao(e.target.checked)} />Numerar</label>
             <label className="flex items-center gap-2"><input type="checkbox" className="accent-marca-roxo" checked={agrupada} onChange={(e) => setAgrupada(e.target.checked)} />Agrupada por produto</label>
           </div>
+          <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+            <span className="font-semibold">Letras aprendidas</span>
+            <span className="text-marca-suave">{letrasTotal} desenho(s) neste navegador • a trava do reforço usa só letras vistas 3 vezes</span>
+            <input ref={entradaLetras} type="file" accept=".json,application/json" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) importarLetras(f); e.target.value = ''; }} />
+            <button className="botao" disabled={ocupado} onClick={() => entradaLetras.current?.click()}>Importar letras.json</button>
+            <button className="botao" onClick={() => baixar(JSON.stringify(letras.padrao().paraJson()), 'letras.json')}>Baixar letras.json</button>
+          </div>
           {orientacao === 'horizontal-rolo' && (
             <p className="mt-3 text-sm text-error">
               Girado: etiqueta reduzida a 2/3 para térmica de 4" com rolo 10×15. Código de rastreio e QR codes legíveis; o código de barras da NF-e (44 dígitos) não foi lido nos testes — os números continuam impressos. Gire o rolo 90° para a esquerda para ler.
@@ -399,7 +457,7 @@ export default function EtiquetaSimplificada() {
             <h2 className="cartao-titulo">Pedido aberto</h2>
             <select className="campo w-full" value={indice} onChange={(e) => setIndice(Number(e.target.value))}>
               {pedidos.map((p, i) => (
-                <option key={i} value={i}>Pedido {String(i + 1).padStart(2, '0')} — {pronto(p) ? 'Pronto' : 'Erro / pendente'}{p.controle?.pedido ? ` • ${p.controle.pedido}` : ''}</option>
+                <option key={i} value={i}>Pedido {String(i + 1).padStart(2, '0')} — {pronto(p) && !pendencias(p).length ? 'Pronto' : 'Erro / pendente'}{p.controle?.pedido ? ` • ${p.controle.pedido}` : ''}</option>
               ))}
             </select>
             <div className="mt-3 flex flex-wrap items-center gap-3 text-sm">
@@ -410,9 +468,12 @@ export default function EtiquetaSimplificada() {
               <input type="number" className="campo w-24" min={0} max={815} value={atual.top} disabled={ocupado}
                 onChange={(e) => atualizar(indice, { top: Number(e.target.value), resultado: null, erro: 'Atualize a prévia após editar.' })} />
               <button className="botao" disabled={ocupado} onClick={atualizarPrevia}>Atualizar prévia</button>
+              <button className="botao-principal" disabled={ocupado} onClick={conferido} title="Conferi na declaração: confirma e abre o próximo pendente">Conferido ✓ (F2)</button>
             </div>
-            <p className={`mt-3 text-sm ${atual.erro ? 'text-error' : 'text-marca-roxo'}`}>
-              {atual.erro || `${destaqueQuantidade(atual.controle?.resumo ?? '') ? destaqueQuantidade(atual.controle?.resumo ?? '') + ' • ' : ''}Pronto para salvar. Você pode revisar ou corrigir este pedido se necessário.`}
+            <p className={`mt-3 text-sm ${atual.erro || pendencias(atual).length ? 'text-error' : 'text-marca-roxo'}`}>
+              {atual.erro || (pendencias(atual).length
+                ? `A conferir: ${pendencias(atual).join('; ')}.`
+                : `${destaqueQuantidade(atual.controle?.resumo ?? '') ? destaqueQuantidade(atual.controle?.resumo ?? '') + ' • ' : ''}Pronto para salvar. Você pode revisar ou corrigir este pedido se necessário.`)}
             </p>
           </section>
         )}
@@ -488,9 +549,11 @@ function TabelaLote({ pedidos, ocupado, indice, escolher, alternar, abrirPedido,
             {pedidos.map((p, i) => {
               if (!correspondeFiltro(p, filtro)) return null;
               const alerta = destaqueQuantidade(p.controle?.resumo ?? '');
-              const cor = p.erro ? 'bg-error-surface text-error' : !p.selecionado ? 'text-marca-suave' : repetida(p.situacao) ? 'bg-repeat-surface text-marca-escuro' : alerta ? 'bg-quantity-surface' : '';
+              const pend = pendencias(p);
+              const cor = p.erro || pend.length ? 'bg-error-surface text-error' : !p.selecionado ? 'text-marca-suave' : repetida(p.situacao) ? 'bg-repeat-surface text-marca-escuro' : alerta ? 'bg-quantity-surface' : '';
               let situacao: string = p.situacao;
               if (p.erro) situacao += ' • ' + p.erro;
+              else if (pend.length) situacao += ' • ' + pend.join('; ');
               else if (p.controle?.aviso) situacao += ' • Observação de OCR';
               return (
                 <tr key={i} className={`border-t border-marca-borda ${cor} ${i === indice ? 'outline outline-2 -outline-offset-2 outline-marca-rosa' : ''}`} onDoubleClick={() => abrirPedido(i)}>
