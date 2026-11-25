@@ -97,13 +97,26 @@ export function produtosDoResumo(resumo: string): [string, string, number][] {
   return r;
 }
 
+/** Muitos vendedores põem o tamanho no próprio SKU (41132P, 41132M, 41132GG; 29164-40): se o SKU termina no tamanho
+ * da variação, o produto é a parte comum (41132, 29164). Letra só conta depois de número ou separador (não "CAM" com
+ * M); número, só depois de separador (não "2936" com 36). */
+export function baseDoSku(sku: string, tamanhoLido: string) {
+  const s = semAcento(sku).toUpperCase().split(' ').join('');
+  const t = semAcento(tamanhoLido).toUpperCase();
+  if (!t || s.length <= t.length || !s.endsWith(t)) return s;
+  const antes = s[s.length - t.length - 1];
+  const separador = '-_/.'.includes(antes);
+  if (separador || (!/^\d+$/.test(t) && /\d/.test(antes))) return s.slice(0, -t.length).replace(/[-_/.]+$/, '');
+  return s;
+}
+
 function chaveDeOrdem(resumo: string): Chave {
   const lista = produtosDoResumo(resumo);
   if (!lista.length) return [2];
   const [sku, variacao, quantidade] = lista[0];
   if (lista.length === 1) {
     const [posicao, nome, resto] = tamanho(variacao);
-    return [0, natural(sku), natural(resto), posicao, natural(nome), quantidade !== 1 ? 1 : 0, quantidade];
+    return [0, natural(baseDoSku(sku, nome)), natural(resto), posicao, natural(nome), natural(sku), quantidade !== 1 ? 1 : 0, quantidade];
   }
   return [1, natural(sku), natural(variacao)];
 }

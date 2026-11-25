@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { ordemDeSaida, tamanho } from '@/lib/atualizacao';
+import { baseDoSku, ordemDeSaida, tamanho } from '@/lib/atualizacao';
 
 const g = JSON.parse(readFileSync(path.join(__dirname, 'fixtures', 'letras-trava.json'), 'utf8')).ordem;
 
@@ -13,6 +13,9 @@ describe('ordem agrupada: mesma do desktop', () => {
   });
   it('reconhece o tamanho igual', () => {
     for (const [variacao, esperado] of Object.entries(g.tamanhos)) expect(tamanho(variacao)).toEqual(esperado);
+  });
+  it('tamanho dentro do SKU (41132P, 41132M, 41132GG): mesma parte comum do desktop', () => {
+    for (const [sku, t, esperado] of g.bases) expect(baseDoSku(sku, t)).toBe(esperado);
   });
   it('PP, P, M, G, GG, XG — e não G, GG, M, P (alfabética)', () => {
     const v = ['GG', 'P', 'M', 'G', 'PP', 'XG'];
