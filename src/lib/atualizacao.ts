@@ -51,8 +51,77 @@ export function alternarFiltro(atual: FiltroLote, clicado: FiltroLote): FiltroLo
 export function naoSalvos(pedidos: Pedido[], salvos: ReadonlySet<number>) {
   return pedidos.filter((p) => !salvos.has(p.numero) && p.situacao !== 'Já exportada').length;
 }
-export function ordemDeSaida<T extends { sku: string }>(items: T[], agrupada: boolean): T[] {
-  return agrupada ? [...items].sort((a, b) => a.sku.localeCompare(b.sku, 'pt-BR', { numeric: true })) : [...items];
+// ------------------------------------------------------------------ ordem agrupada por produto (desktop: ordem.py)
+// 1. pedidos de um produto só, por SKU e, dentro do SKU, por variação (cor) e TAMANHO EM ORDEM LÓGICA — PP, P, M, G,
+//    GG, XG... e 34, 36, 38... (não alfabética); dentro do mesmo produto, quantidade 1 antes das maiores;
+// 2. pedidos com mais de um produto (atenção redobrada), pelo primeiro SKU;
+// 3. pedidos sem resumo legível, na ordem do arquivo. Ordenação estável.
+const MARCA = '[CONFERIR]';
+export const TAMANHOS: Record<string, number> = {
+  RN: 0, PPP: 1, XPP: 1, XXS: 1, PP: 2, XS: 2, P: 3, S: 3, M: 4, G: 5, L: 5,
+  GG: 6, XL: 6, XG: 7, XXL: 7, XGG: 8, EG: 8, XXXL: 8, EGG: 9, EXG: 9, EGGG: 10,
+  G1: 11, G2: 12, G3: 13, G4: 14, G5: 15, U: 30, UN: 30, UNICO: 30, TU: 30,
+};
+type Chave = (number | string | Chave)[];
+const semAcento = (t: string) => t.normalize('NFKD').replace(/[̀-ͯ]/g, '');
+
+/** 'SKU9' antes de 'SKU10': números comparados como números. */
+function natural(texto: string): Chave {
+  return texto.toLowerCase().split(/(\d+)/).filter(Boolean).map((p) => (/^\d+$/.test(p) ? [0, parseInt(p, 10), ''] : [1, 0, p]));
+}
+
+/** [posição do tamanho na prateleira, o tamanho, a variação sem ele]. Letra tem preferência; senão, o primeiro número
+ * (34, 36/38 -> 36). Sem tamanho reconhecido: posição 99. */
+export function tamanho(variacao: string): [number, string, string] {
+  const partes = (variacao || '').split(/[\s,;()|]+/).filter(Boolean);
+  for (let i = 0; i < partes.length; i++) {
+    const chave = semAcento(partes[i]).toUpperCase().replace(/\.+$/, '');
+    if (chave in TAMANHOS) return [TAMANHOS[chave], chave, [...partes.slice(0, i), ...partes.slice(i + 1)].join(' ')];
+  }
+  for (let i = 0; i < partes.length; i++) {
+    const primeiro = partes[i].split('/')[0];
+    if (/^\d{1,3}$/.test(primeiro)) return [100 + parseInt(primeiro, 10), primeiro, [...partes.slice(0, i), ...partes.slice(i + 1)].join(' ')];
+  }
+  return [99, '', partes.join(' ')];
+}
+
+/** [(sku, variação, quantidade)] do resumo; [] se não houver linhas no formato. */
+export function produtosDoResumo(resumo: string): [string, string, number][] {
+  const r: [string, string, number][] = [];
+  for (const linha of (resumo || '').split(/\r?\n/)) {
+    const p = linha.split('|').map((v) => v.trim());
+    if (p.length !== 4) continue;
+    const limpa = (t: string) => t.split(MARCA).join('').split(/\s+/).filter(Boolean).join(' ');
+    r.push([limpa(p[0]), limpa(p[3]), /^\d+$/.test(p[1]) ? parseInt(p[1], 10) : 0]);
+  }
+  return r;
+}
+
+function chaveDeOrdem(resumo: string): Chave {
+  const lista = produtosDoResumo(resumo);
+  if (!lista.length) return [2];
+  const [sku, variacao, quantidade] = lista[0];
+  if (lista.length === 1) {
+    const [posicao, nome, resto] = tamanho(variacao);
+    return [0, natural(sku), natural(resto), posicao, natural(nome), quantidade !== 1 ? 1 : 0, quantidade];
+  }
+  return [1, natural(sku), natural(variacao)];
+}
+
+/** Comparação como as tuplas do Python: elemento a elemento; a mais curta vem antes. */
+function comparar(a: Chave, b: Chave): number {
+  for (let i = 0; i < Math.min(a.length, b.length); i++) {
+    const x = a[i], y = b[i];
+    const c = Array.isArray(x) && Array.isArray(y) ? comparar(x, y) : x < y ? -1 : x > y ? 1 : 0;
+    if (c) return c;
+  }
+  return a.length - b.length;
+}
+
+export function ordemDeSaida<T extends { controle?: { resumo: string } | null }>(items: T[], agrupada: boolean): T[] {
+  if (!agrupada) return [...items];
+  const chaves = items.map((item, i) => ({ item, i, k: chaveDeOrdem(item.controle?.resumo ?? '') }));
+  return chaves.sort((a, b) => comparar(a.k, b.k) || a.i - b.i).map((x) => x.item);
 }
 
 // Número da etiqueta no lote ("1/100") — como no programa de desktop (numeracao.py): no canto superior direito na

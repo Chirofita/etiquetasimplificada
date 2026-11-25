@@ -29,9 +29,11 @@ describe('Atualização 12/11', () => {
     expect(naoSalvos([pedido(), pedido({ numero: 2 }), pedido({ numero: 3, situacao: 'Já exportada' })], new Set([2]))).toBe(1);
   });
   it('numera na ordem agrupada por produto sem mudar a lista original', () => {
-    const items = [{ sku: 'Z', numero: 1 }, { sku: 'A', numero: 2 }];
+    const item = (numero: number, resumo: string) => ({ numero, controle: { resumo } });
+    const items = [item(1, 'Z | 1 | X | M'), item(2, 'A | 1 | X | M')];
     expect(ordemDeSaida(items, true).map((p) => p.numero)).toEqual([2, 1]);
     expect(ordemDeSaida(items, false).map((p) => p.numero)).toEqual([1, 2]);
+    expect(items.map((p) => p.numero)).toEqual([1, 2]);
   });
   // Numeração como no desktop (numeracao.py): a medida do texto é fixa aqui (o teste não tem canvas).
   const medida = () => ({ w: 50, h: 16 });
