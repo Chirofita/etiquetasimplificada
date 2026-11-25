@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Gray, fromPngBlob, rotate270, toPngBlob } from '@/lib/etiqueta/imagem';
-import { lerZpl } from '@/lib/etiqueta/zpl';
+import { gerarZpl, lerZpl } from '@/lib/etiqueta/zpl';
 import { ORIENTACOES, type Orientacao } from '@/lib/etiqueta/montagem';
-import { aprenderConferencia, criarPedidos, montar, processar, type Configuracao, type Pedido } from '@/lib/etiqueta/lote';
+import { aprenderConferencia, criarPedidos, lojaDe, montar, paginasExtras, processar, type Configuracao, type Pedido } from '@/lib/etiqueta/lote';
 import * as letras from '@/lib/etiqueta/letras';
 import { classificar, registrar, type RegistroEtiqueta, type Situacao } from '@/lib/etiqueta/historico';
 import { destaqueQuantidade } from '@/lib/etiqueta/quantidade';
@@ -31,7 +31,10 @@ interface Exportavel {
   sku: string;
   controle: Controle | null;
   identidade: { hash: string; rastreio: string } | null;
+  /** TikTok: etiquetas extras com a lista do pedido, logo depois da etiqueta (não numeradas, como no desktop). */
+  extras: Gray[];
 }
+const NOMES_LOJA = { shopee: 'Shopee', tiktok: 'TikTok Shop' } as const;
 
 export default function EtiquetaSimplificada() {
   const [pedidos, setPedidos] = useState<Pedido[]>([]);
@@ -104,7 +107,9 @@ export default function EtiquetaSimplificada() {
   }
   function prepararSaida(items: Exportavel[], usarNumeracao: boolean) {
     const ordenados = ordemDeSaida(items, agrupada);
-    const numeros = ordenados.map((item, i) => usarNumeracao ? planejarNumero(item.resultado, i + 1, ordenados.length, item.resultado.w === 816 && item.resultado.h === 1200) : null);
+    // Girada = montada para o rolo 10×15 (o TikTok vertical também tem 816 × 1200, mas não é girado).
+    const girada = (item: Exportavel) => item.controle?.girada ?? (item.resultado.w === 816 && item.resultado.h === 1200);
+    const numeros = ordenados.map((item, i) => usarNumeracao ? planejarNumero(item.resultado, i + 1, ordenados.length, girada(item)) : null);
     setSemNumero(usarNumeracao ? numeros.filter((n) => !n).length : 0);
     return { ordenados, numeros };
   }
@@ -166,7 +171,7 @@ export default function EtiquetaSimplificada() {
     setAviso(null);
     try {
       if (f.size > 25 * 1024 * 1024) throw new Error('Limite de 25 MB por arquivo.');
-      if (/\.(pdf|rar|zip)$/i.test(f.name)) throw new Error('PDF, RAR e ZIP não são aceitos. Abra o TXT/ZPL original da Shopee.');
+      if (/\.(pdf|rar|zip)$/i.test(f.name)) throw new Error('PDF, RAR e ZIP não são aceitos. Abra o TXT/ZPL original da Shopee ou da TikTok Shop.');
       const imagens = await lerZpl(await f.text(), true);
       const lista = criarPedidos(imagens);
       setPedidos(lista);
@@ -268,11 +273,13 @@ export default function EtiquetaSimplificada() {
     if (!(await permitir(items))) return;
     const saida = prepararSaida(items, numerar && formato !== 'png');
     items = saida.ordenados;
-    const nome = `${semExtensao(origem || 'etiquetas')}-${orientacao}.${formato}`;
+    const soTiktok = items.every((i) => i.controle?.loja === 'tiktok');
+    const nome = `${semExtensao(origem || 'etiquetas')}-${soTiktok ? 'tiktok-' : ''}${orientacao}.${formato}`;
     let conteudo: Blob | string;
     try {
-      if (formato === 'pdf') conteudo = pdfDoLote(items.map((item, i) => imagemNumerada(item.resultado, saida.numeros[i] ?? null)), dpi);
-      else if (formato === 'txt') conteudo = items.map((item, i) => zplNumerado(item.resultado, saida.numeros[i] ?? null)).join('');
+      // Cada etiqueta numerada e, logo depois, as extras com a lista do pedido (TikTok), sem número.
+      if (formato === 'pdf') conteudo = pdfDoLote(items.flatMap((item, i) => [imagemNumerada(item.resultado, saida.numeros[i] ?? null), ...item.extras]), dpi);
+      else if (formato === 'txt') conteudo = items.map((item, i) => zplNumerado(item.resultado, saida.numeros[i] ?? null) + item.extras.map(gerarZpl).join('')).join('');
       else conteudo = await toPngBlob(items[0].resultado);
     } catch (e) {
       return setAviso({ tipo: 'erro', texto: `Erro ao salvar: ${(e as Error).message}` });
@@ -305,7 +312,7 @@ export default function EtiquetaSimplificada() {
     setEnviando(true);
     const saida = prepararSaida(items, numerar);
     items = saida.ordenados;
-    const zpls = items.map((item, i) => zplNumerado(item.resultado, saida.numeros[i] ?? null));
+    const zpls = items.map((item, i) => zplNumerado(item.resultado, saida.numeros[i] ?? null) + item.extras.map(gerarZpl).join(''));
     const { enviados, erro } = await enviar(config, zpls, `${semExtensao(origem || 'etiquetas')} - ${items.length} etiqueta(s)`, forcar);
     for (const { grupo, trabalho } of enviados)
       await registrarItens(grupo.map((k) => items[k]), `PrintNode: ${config.impressoraNome} • trabalho ${trabalho}`, origem, true);
@@ -322,7 +329,7 @@ export default function EtiquetaSimplificada() {
 
   async function reexportarHistorico(regs: RegistroEtiqueta[], formato: 'txt' | 'pdf' | 'printnode') {
     const items: Exportavel[] = await Promise.all(
-      regs.map(async (r) => ({ numero: r.original, resultado: await fromPngBlob(r.imagem), sku: r.sku, controle: r.controle, identidade: { hash: r.hash, rastreio: r.rastreio } })),
+      regs.map(async (r) => ({ numero: r.original, resultado: await fromPngBlob(r.imagem), sku: r.sku, controle: r.controle, identidade: { hash: r.hash, rastreio: r.rastreio }, extras: paginasExtras(r.controle, r.sku, null) })),
     );
     if (formato === 'printnode') await imprimirPrintNode(items, 'historico');
     else await exportar(items, formato, 'historico');
@@ -334,8 +341,11 @@ export default function EtiquetaSimplificada() {
   const prontos = selecionados.filter(pronto);
   const podeExportar = !ocupado && !enviando && selecionados.length > 0;
   const atual = pedidos[indice];
-  const exportaveis = (lista: Pedido[]): Exportavel[] => lista.flatMap((p) => p.resultado ? [{ numero: p.numero, resultado: p.resultado, sku: p.sku, controle: p.controle, identidade: p.identidade }] : []);
-  const listaGirada = useMemo(() => (atual ? rotate270(atual.lista) : null), [atual?.lista]);
+  const exportaveis = (lista: Pedido[]): Exportavel[] => lista.flatMap((p) => p.resultado ? [{ numero: p.numero, resultado: p.resultado, sku: p.sku, controle: p.controle, identidade: p.identidade, extras: paginasExtras(p.controle, p.sku, p.lista) }] : []);
+  // A Packing List da TikTok já vem em pé; a lista da Shopee vem deitada.
+  const listaGirada = useMemo(() => (atual ? (lojaDe(atual) === 'tiktok' ? atual.lista : rotate270(atual.lista)) : null), [atual?.lista]);
+  const lojasDoLote = new Set(pedidos.map(lojaDe));
+  const lojaDoLote = lojasDoLote.size === 1 ? [...lojasDoLote][0] : null; // lote misto: sem cor de loja
 
   useEffect(() => {
     const evitar = (e: BeforeUnloadEvent) => {
@@ -348,11 +358,11 @@ export default function EtiquetaSimplificada() {
   const status = pedidos.length
     ? `${pedidos.length} pedidos (${ORIENTACOES[orientacao]}) • ${selecionados.length} selecionados • ${prontos.length} prontos. ` +
       (ocupado ? 'Lendo SKUs / gerando, aguarde…' : podeExportar ? 'Salve os selecionados em TXT ou PDF.' : 'Selecione pedidos prontos para salvar.')
-    : 'Abra o arquivo original (TXT/ZPL) da Shopee. Até 100 pedidos por lote.';
+    : 'Abra o arquivo original (TXT/ZPL) da Shopee ou da TikTok Shop. Até 100 pedidos por lote.';
 
   return (
     <div
-      data-tema={tema} data-loja={arquivo ? 'shopee' : 'nenhuma'} className="etiqueta-app flex min-h-screen flex-col bg-marca-fundo text-marca-texto"
+      data-tema={tema} data-loja={arquivo && lojaDoLote ? lojaDoLote : 'nenhuma'} className="etiqueta-app flex min-h-screen flex-col bg-marca-fundo text-marca-texto"
       onDragOver={(e) => { e.preventDefault(); setArrastando(true); }}
       onDragLeave={() => setArrastando(false)}
       onDrop={(e) => { e.preventDefault(); setArrastando(false); const f = e.dataTransfer.files[0]; if (f) abrir(f); }}
@@ -361,7 +371,7 @@ export default function EtiquetaSimplificada() {
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="text-2xl font-bold">Etiqueta <span className="text-marca-rosa">Simplificada</span></h1>
-            <p className="text-sm text-marca-suave">Uma etiqueta por pedido • envio + lista Shopee em uma folha • processamento no seu navegador</p>
+            <p className="text-sm text-marca-suave">Uma etiqueta por pedido • envio + lista (Shopee e TikTok Shop) em uma folha • processamento no seu navegador</p>
           </div>
           <div className="flex flex-wrap gap-2">
             <button className="botao-topo" onClick={() => setModal('historico')}>Histórico</button>
@@ -473,7 +483,7 @@ export default function EtiquetaSimplificada() {
             <p className={`mt-3 text-sm ${atual.erro || pendencias(atual).length ? 'text-error' : 'text-marca-roxo'}`}>
               {atual.erro || (pendencias(atual).length
                 ? `A conferir: ${pendencias(atual).join('; ')}.`
-                : `${destaqueQuantidade(atual.controle?.resumo ?? '') ? destaqueQuantidade(atual.controle?.resumo ?? '') + ' • ' : ''}Pronto para salvar. Você pode revisar ou corrigir este pedido se necessário.`)}
+                : `${destaqueQuantidade(atual.controle?.resumo ?? '') ? destaqueQuantidade(atual.controle?.resumo ?? '') + ' • ' : ''}${lojaDe(atual) === 'tiktok' ? 'TikTok Shop • ' : ''}${atual.resultado && atual.controle?.loja === 'tiktok' && atual.controle.listaExtra ? '+ etiqueta(s) com a lista do pedido • ' : ''}Pronto para salvar. Você pode revisar ou corrigir este pedido se necessário.`)}
             </p>
           </section>
         )}
@@ -523,8 +533,8 @@ function TabelaLote({ pedidos, ocupado, indice, escolher, alternar, abrirPedido,
   if (!pedidos.length)
     return (
       <button onClick={abrirArquivo} className={`flex w-full flex-col items-center justify-center rounded-lg border-2 border-dashed px-6 py-16 text-center ${arrastando ? 'border-marca-rosa bg-marca-lilas' : 'border-marca-borda'}`}>
-        <span className="text-lg font-semibold text-marca-escuro">Arraste aqui o TXT/ZPL original da Shopee</span>
-        <span className="mt-1 text-sm text-marca-suave">ou clique para escolher • modelo Shopee Z64 • até 100 pedidos / 25 MB • envio e lista alternados</span>
+        <span className="text-lg font-semibold text-marca-escuro">Arraste aqui o TXT/ZPL original da Shopee ou da TikTok Shop</span>
+        <span className="mt-1 text-sm text-marca-suave">ou clique para escolher • Shopee: "Etiqueta de Envio e Lista de Empacotamento" • TikTok: "Shipping label + Packing slip" • até 100 pedidos / 25 MB</span>
         <span className="mt-3 text-xs text-marca-suave">O arquivo é lido no seu navegador; nada é enviado para servidores (exceto se você usar o PrintNode).</span>
       </button>
     );
@@ -543,7 +553,7 @@ function TabelaLote({ pedidos, ocupado, indice, escolher, alternar, abrirPedido,
       <div className="max-h-[55vh] overflow-auto rounded border border-marca-borda">
         <table className="w-full text-sm">
           <thead className="sticky top-0 bg-marca-lilas text-left text-marca-escuro">
-            <tr><th className="p-2 text-center">Incluir</th><th className="p-2 text-center">Pedido</th><th className="p-2">ID (OCR)</th><th className="p-2">Destinatário (OCR)</th><th className="p-2">Quantidade</th><th className="p-2">Situação</th></tr>
+            <tr><th className="p-2 text-center">Incluir</th><th className="p-2 text-center">Pedido</th><th className="p-2">Loja</th><th className="p-2">ID (OCR)</th><th className="p-2">Destinatário (OCR)</th><th className="p-2">Quantidade</th><th className="p-2">Situação</th></tr>
           </thead>
           <tbody>
             {pedidos.map((p, i) => {
@@ -561,6 +571,7 @@ function TabelaLote({ pedidos, ocupado, indice, escolher, alternar, abrirPedido,
                     <button disabled={ocupado} className="rounded border border-marca-borda bg-surface px-2 py-0.5 text-xs font-semibold" onClick={() => alternar(i)}>{p.selecionado ? 'Sim' : 'Não'}</button>
                   </td>
                   <td className="p-2 text-center">{i + 1}</td>
+                  <td className="p-2">{NOMES_LOJA[lojaDe(p)]}</td>
                   <td className="p-2 font-mono">{p.controle?.pedido || ''}</td>
                   <td className="p-2">{p.controle?.destinatario || ''}</td>
                   <td className="p-2">{p.controle ? alerta || '1 unidade' : ''}</td>
@@ -568,7 +579,7 @@ function TabelaLote({ pedidos, ocupado, indice, escolher, alternar, abrirPedido,
                 </tr>
               );
             })}
-            {!pedidos.some((p) => correspondeFiltro(p, filtro)) && <tr><td colSpan={6} className="p-6 text-center text-marca-suave">Nenhum pedido nesta condição.</td></tr>}
+            {!pedidos.some((p) => correspondeFiltro(p, filtro)) && <tr><td colSpan={7}className="p-6 text-center text-marca-suave">Nenhum pedido nesta condição.</td></tr>}
           </tbody>
         </table>
       </div>

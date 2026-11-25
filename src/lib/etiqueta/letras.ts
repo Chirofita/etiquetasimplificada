@@ -226,6 +226,16 @@ export class Dicionario {
     return [[ks[i], cs.slice(i, i + sobra).join('')]];
   }
 
+  /** Soma `peso` a cada par (desenho, letra) já alinhado por quem chama. */
+  aprenderChaves(pares: [string, string][], peso = 1) {
+    for (const [k, l] of pares) {
+      if (!this.letras.has(k)) this.letras.set(k, new Map());
+      const c = this.letras.get(k)!;
+      c.set(l, (c.get(l) ?? 0) + peso);
+    }
+    if (pares.length) this.alterado = true;
+  }
+
   /** Distribui o texto pelas linhas da célula conforme o número de letras de cada uma. */
   aprenderCelula(celula: Gray, texto: string, peso = 1): boolean {
     const caracteres = semEspacos(texto);

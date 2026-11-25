@@ -23,7 +23,10 @@ export async function identificar(envio: Gray): Promise<Identidade> {
   let rastreio = '';
   try {
     const codigos = await readBarcodes(toImageData(envio), { tryHarder: true, maxNumberOfSymbols: 12 });
-    const br = new Set(codigos.map((c) => c.text).filter((t) => /^BR[A-Z0-9]{10,20}$/.test(t)));
+    const lidos = codigos.map((c) => c.text);
+    let br = new Set(lidos.filter((t) => /^BR[A-Z0-9]{10,20}$/.test(t))); // Shopee
+    // TikTok Shop (J&T): o rastreio está no código de barras e no QR; a chave fiscal (44 dígitos) aparece uma vez só.
+    if (!br.size) br = new Set(lidos.filter((t) => lidos.filter((u) => u === t).length >= 2 && /^[A-Z0-9]{10,20}$/.test(t)));
     if (br.size === 1) rastreio = [...br][0];
   } catch {
     rastreio = '';

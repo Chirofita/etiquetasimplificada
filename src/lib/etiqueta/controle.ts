@@ -18,6 +18,12 @@ export interface Controle {
   par?: string;
   /** A pessoa comparou o ID impresso e clicou em Conferido (F2). */
   parConferido?: boolean;
+  /** Loja do pedido (ausente = Shopee). Vai junto para o histórico, para reexportar igual. */
+  loja?: 'shopee' | 'tiktok';
+  /** TikTok: os produtos não couberam no painel/faixa e sai uma etiqueta a mais com a lista. */
+  listaExtra?: boolean;
+  /** A etiqueta foi montada girada para o rolo 10×15 (a numeração vai no canto de quem lê). */
+  girada?: boolean;
 }
 
 export const limpar = (t: string) => (t || '').split(/\s+/).filter(Boolean).join(' ');

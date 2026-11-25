@@ -1,4 +1,4 @@
-// Trava do reforço — tradução fiel de src/trava.py do programa de desktop.
+// Trava do reforço (Shopee e TikTok Shop) — tradução fiel de src/trava.py do programa de desktop.
 //
 // O reforço (SKU, quantidade e variação em letra grande) é escrito com fonte nova; se estiver errado, a pessoa confere
 // pelo reforço e embala errado. Por isso, antes de imprimir, cada campo do resumo é comparado com a leitura exata da
@@ -9,6 +9,7 @@
 import { Gray, crop, rotate270 } from './imagem';
 import * as layout from './layout';
 import * as letras from './letras';
+import * as tiktok from './tiktok';
 
 export const MARCA = '[CONFERIR]';
 export const CONFERIR = 'CONFERIR NA DECLARAÇÃO'; // só quando nada foi encontrado
@@ -149,9 +150,23 @@ export function travar(listaGirada: Gray | null, resumo: string, sku: string): R
   return travarCelulas(celulasShopee(listaGirada), resumo, sku);
 }
 
-/** Campos travados do pedido (lista como vem no arquivo, em pé); falha = 'declaração não conferida'. */
-export function travados(lista: Gray, resumo: string, sku: string): string[] {
+/** A mesma trava para a Packing List da TikTok Shop (808 × 1127, em pé). Fora desse tamanho, devolve tudo como veio. */
+export function travarTiktok(lista: Gray | null, resumo: string, sku: string): ResultadoTrava {
+  if (!lista || lista.w !== tiktok.TAMANHO[0] || lista.h !== tiktok.TAMANHO[1]) return { resumo, sku, travados: [] };
+  let cels: [Gray, Gray, Gray][] = [];
   try {
+    const s = tiktok.celulas(lista, tiktok.COLUNA_SKU), q = tiktok.celulas(lista, tiktok.COLUNA_QNT), v = tiktok.celulas(lista, tiktok.COLUNA_VARIACAO);
+    cels = s.map((c, i) => [c, q[i], v[i]]);
+  } catch {
+    cels = []; // tabela não localizada
+  }
+  return travarCelulas(cels, resumo, sku);
+}
+
+/** Campos travados do pedido (lista como vem no arquivo, em pé); falha = 'declaração não conferida'. */
+export function travados(lista: Gray, resumo: string, sku: string, loja = 'shopee'): string[] {
+  try {
+    if (loja === 'tiktok') return travarTiktok(lista, resumo, sku).travados;
     return travar(rotate270(lista), resumo, sku).travados;
   } catch {
     return ['declaração não conferida'];

@@ -1,5 +1,6 @@
 // Leitura do TXT/ZPL original da Shopee (imagens ~DG ... :Z64:) e geração do ZPL simplificado (^GFA).
 import { Gray } from './imagem';
+import { eArquivoTiktok, lerArquivo as lerArquivoTiktok } from './tiktok';
 
 const PADRAO = /~DG([^,]+),(\d+),(\d+),:Z64:([^:]+):([0-9a-fA-F]{4})/g;
 const BLOCO = /\^XA\^MMT,Y\^PON\^MNY\^FO0,0\^XG[^,]+,1,1\^FS\^PQ1,0,0,N\^XZ\^XA\^ID[^^]+\^FS\^XZ/g;
@@ -30,6 +31,8 @@ async function inflarZlib(bytes: Uint8Array): Promise<Uint8Array> {
 /** Devolve as imagens na ordem do arquivo: envio 1, lista 1, envio 2, lista 2... */
 export async function lerZpl(textoBruto: string, lote = true): Promise<Gray[]> {
   const texto = textoBruto.replace(/^﻿/, '');
+  // TikTok Shop: "Shipping label+Packing slip" (^GFA). Mesmo contrato: envio 1, lista 1, envio 2...
+  if (eArquivoTiktok(texto)) return lerArquivoTiktok(texto);
   const matches = [...texto.matchAll(PADRAO)];
   if (!matches.length || matches.length % 2 || (!lote && matches.length !== 2))
     throw new Error('O arquivo precisa conter pares completos de envio e lista (modelo Shopee Z64).');
