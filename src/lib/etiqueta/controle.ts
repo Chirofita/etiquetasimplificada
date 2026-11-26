@@ -102,6 +102,9 @@ export async function lerControle(envio: Gray, lista: Gray, sku = ''): Promise<C
       variacao = `${variacaoOcr} [CONFERIR]`.trim();
       incompletos.push(`variação do produto ${numero}`);
     }
+    // Os números da coluna Qnt também aprendem: OCR e desenho concordando somam +1 (a trava da quantidade libera).
+    const qtdLida = extrairQnt(qtd);
+    if (/^\d+$/.test(qtdLida)) dicionario.lerCelula(recortes[i + 2], [qtdLida]);
     let rowSku = celula(i + 3);
     if (rowSku === null) {
       rowSku = '';

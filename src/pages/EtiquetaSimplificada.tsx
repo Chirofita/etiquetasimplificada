@@ -68,7 +68,8 @@ export default function EtiquetaSimplificada() {
     try {
       const r = letras.importar(await f.text());
       setLetrasTotal(r.total);
-      setAviso({ tipo: 'ok', texto: `Letras importadas: ${r.novos} desenho(s) novo(s), ${r.total} no total.${pedidos.length ? ' Clique em Reprocessar lote para refazer as travas deste lote.' : ''}` });
+      if (ref.current.length && !ocupado) revalidarTravas(ref.current, cfg); // as travas do lote aberto já aproveitam
+      setAviso({ tipo: 'ok', texto: `Letras importadas: ${r.novos} desenho(s) novo(s), ${r.total} no total.${pedidos.length ? ' As travas do lote aberto foram refeitas.' : ''}` });
     } catch (e) {
       setAviso({ tipo: 'erro', texto: `Não foi possível importar as letras: ${(e as Error).message}` });
     }
@@ -141,6 +142,25 @@ export default function EtiquetaSimplificada() {
     }
   }, []);
 
+  /** O lote inteiro aproveita o que foi aprendido: os pedidos ainda com "reforço travado" são remontados (sem OCR) com
+   * o dicionário de agora. Sem isso, os primeiros pedidos do lote ficam travados mesmo depois que os seguintes
+   * confirmaram as mesmas letras (medido no lote real da TikTok: os 6 primeiros). */
+  function revalidarTravas(lista: Pedido[], c: Configuracao): Pedido[] {
+    let mudou = false;
+    const nova = lista.map((p) => {
+      if (!p.resultado || p.erro || !p.controle?.travados?.length) return p;
+      const m = montar(p, c);
+      if (m.erro || !m.resultado) return p; // não piora: mantém a etiqueta que já existia
+      mudou = true;
+      return { ...p, ...m };
+    });
+    if (mudou) {
+      ref.current = nova;
+      setPedidos((atual) => atual.map((p, i) => (nova[i] !== lista[i] ? { ...p, resultado: nova[i].resultado, erro: nova[i].erro, controle: nova[i].controle } : p)));
+    }
+    return nova;
+  }
+
   async function processarLote(entradaLista: Pedido[], c: Configuracao) {
     const lista = [...entradaLista];
     setOcupado(true);
@@ -162,6 +182,9 @@ export default function EtiquetaSimplificada() {
       lista[i] = { ...atual, ...m };
       atualizar(i, m);
     }
+    setProgresso({ feito: lista.length, total: lista.length, etapa: 'Refazendo as travas com o que o lote ensinou…' });
+    revalidarTravas(lista.map((p, i) => ({ ...p, selecionado: ref.current[i]?.selecionado ?? p.selecionado })), c);
+    setLetrasTotal(letras.padrao().tamanho);
     setProgresso({ feito: lista.length, total: lista.length, etapa: 'Verificando repetidas…' });
     await atualizarSituacoes(lista);
     setOcupado(false);
@@ -210,7 +233,11 @@ export default function EtiquetaSimplificada() {
     const p = pedidos[indice];
     if (!p) return;
     aprenderConferencia(p); // clicar é conferência humana: ensina as letras (a trava passa a aceitar)
-    atualizar(indice, montar(p, cfg));
+    const m = montar(p, cfg);
+    const novos = ref.current.map((q, k) => (k === indice ? { ...q, ...m } : q));
+    ref.current = novos;
+    setPedidos(novos);
+    revalidarTravas(novos, cfg);
     setLetrasTotal(letras.padrao().tamanho);
   }
 
@@ -222,9 +249,11 @@ export default function EtiquetaSimplificada() {
     aprenderConferencia(p);
     const m = montar(p, cfg);
     if (m.controle && !m.erro && m.controle.par && m.controle.par !== 'confirmado') m.controle = { ...m.controle, parConferido: true };
-    const novos = ref.current.map((q, k) => (k === indice ? { ...q, ...m } : q));
+    let novos = ref.current.map((q, k) => (k === indice ? { ...q, ...m } : q));
     ref.current = novos;
     setPedidos(novos);
+    // As letras que este F2 ensinou valem para o lote todo: outros pedidos travados podem liberar.
+    novos = revalidarTravas(novos, cfg);
     setLetrasTotal(letras.padrao().tamanho);
     if (m.erro) return; // a etiqueta não saiu: fica neste pedido para corrigir
     const proximo = proximaPendencia(novos, indice);

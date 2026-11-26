@@ -219,11 +219,53 @@ export async function codigosDoEnvio(envio: Gray): Promise<CodigosEnvio> {
 
 const limpar = (t: string) => (t || '').split(/\s+/).filter(Boolean).join(' ');
 
+/** Apaga do recorte o que não é letra: traços pretos longos na horizontal (bordas, a caixa preta "DESTINATÁRIO" — com
+ * as letras brancas dentro dela) e na vertical (as linhas que separam os quadros). Sem isso, o Tesseract lê as bordas
+ * como "|", "—", "=" e a caixa como letras soltas (medido no lote real: 19 de 19 nomes com lixo). */
+export function semBordas(im: Gray, minHorizontal = 40, minVertical = 24): Gray {
+  const out = im.clone();
+  const apagar = (indices: number[]) => indices.forEach((k) => (out.d[k] = 255));
+  for (let y = 0; y < im.h; y++) {
+    let corrida: number[] = [];
+    for (let x = 0; x <= im.w; x++) {
+      const k = y * im.w + x;
+      if (x < im.w && im.d[k] < 128) corrida.push(k);
+      else {
+        if (corrida.length >= minHorizontal) apagar(corrida);
+        corrida = [];
+      }
+    }
+  }
+  for (let x = 0; x < im.w; x++) {
+    let corrida: number[] = [];
+    for (let y = 0; y <= im.h; y++) {
+      const k = y * im.w + x;
+      if (y < im.h && im.d[k] < 128) corrida.push(k);
+      else {
+        if (corrida.length >= minVertical) apagar(corrida);
+        corrida = [];
+      }
+    }
+  }
+  return out;
+}
+
+/** Nome do destinatário sem o lixo que sobra do OCR: só letras (com acento), espaço, ponto, apóstrofo e hífen; palavras
+ * com menos de 2 letras (sobras de borda: "|", "—", ":") saem; nas pontas, também as de 2 letras — nome não começa nem
+ * termina em "os", "um", "Em" (sobras do recorte; medido no lote real: 6 de 19). "da", "de", "dos" no meio ficam. */
+export function limparNome(texto: string) {
+  const letrasDe = (p: string) => (p.match(/\p{L}/gu) || []).length;
+  const palavras = limpar((texto || '').replace(/[^\p{L}\s.'-]/gu, ' ')).split(' ').filter((p) => letrasDe(p) >= 2);
+  while (palavras.length > 1 && letrasDe(palavras[0]) <= 2) palavras.shift();
+  while (palavras.length > 1 && letrasDe(palavras[palavras.length - 1]) <= 2) palavras.pop();
+  return palavras.join(' ');
+}
+
 /** Mesmo formato de lerControle: { pedido, destinatario, resumo, aviso, par } e o SKU do pedido (vazio se algum SKU
  * não foi lido com segurança). */
 export async function lerDados(envio: Gray, lista: Gray, rastreio: string): Promise<{ dados: Controle; sku: string }> {
   const produtos = linhasDeProduto(lista);
-  const recortes: Gray[] = [crop(envio, ...RECORTE_DESTINATARIO), ...RECORTES_PEDIDO.map((c) => crop(lista, ...c)), crop(lista, ...RECORTE_RASTREIO)];
+  const recortes: Gray[] = [semBordas(crop(envio, ...RECORTE_DESTINATARIO)), ...RECORTES_PEDIDO.map((c) => crop(lista, ...c)), crop(lista, ...RECORTE_RASTREIO)];
   const primeiroProduto = recortes.length;
   for (const [topo, base] of produtos)
     for (const coluna of COLUNAS) recortes.push(crop(lista, coluna[0], topo, coluna[1], base));
@@ -256,6 +298,8 @@ export async function lerDados(envio: Gray, lista: Gray, rastreio: string): Prom
       incompletos.push(`variação do produto ${numero}`);
     }
     const quantidade = extrairQnt(limpar(textos[inicio + 2]));
+    // Os números da coluna Qty também aprendem: OCR e desenho concordando somam +1 (a trava da quantidade libera).
+    if (/^\d+$/.test(quantidade)) dicionario.lerCelula(recortes[inicio + 2], [quantidade]);
     const sku = celula(inicio + 3);
     if (!sku) incompletos.push(`SKU do produto ${numero}`);
     skus.push(sku || '');
@@ -263,7 +307,7 @@ export async function lerDados(envio: Gray, lista: Gray, rastreio: string): Prom
   }
   dicionario.salvar();
   if (incompletos.length) avisos.push(`O OCR leu só parte de: ${incompletos.join(', ')}. Confira na aba Lista original.`);
-  const destinatario = limpar(textos[0]);
+  const destinatario = limparNome(textos[0]);
   if (!pedido || !destinatario || linhas.some((l) => l.includes('NÃO LI'))) avisos.push('Há campos não reconhecidos; você pode corrigir os dados de controle.');
   return {
     dados: { pedido, destinatario, resumo: linhas.join('\n'), aviso: avisos.join(' '), par },

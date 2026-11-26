@@ -63,6 +63,29 @@ describe('par no site: dígitos do Tracking number aprendidos pelo desenho', () 
   });
 });
 
+describe('destinatário sem lixo do recorte', () => {
+  it('tira símbolos e sobras de 2 letras das pontas (casos do lote real)', () => {
+    expect(tiktok.limparNome('os Fernanda Gomes | —')).toBe('Fernanda Gomes');
+    expect(tiktok.limparNome('— : : —— Irislane costa tertulino | um—')).toBe('Irislane costa tertulino');
+    expect(tiktok.limparNome('Em Rosana | —')).toBe('Rosana');
+    expect(tiktok.limparNome('cirene352 | —')).toBe('cirene');
+    expect(tiktok.limparNome('Maria da Silva')).toBe('Maria da Silva'); // "da" no meio fica
+    expect(tiktok.limparNome('João D\'Ávila')).toBe('João D\'Ávila');
+  });
+  it('apaga bordas e a caixa preta antes do OCR, sem apagar letras', () => {
+    const im = new Gray(300, 40);
+    for (let x = 0; x < 300; x++) im.set(x, 2, 0); // borda horizontal
+    for (let y = 0; y < 40; y++) im.set(290, y, 0); // linha vertical do quadro
+    for (let y = 5; y < 15; y++) for (let x = 10; x < 120; x++) im.set(x, y, 0); // caixa preta
+    for (let y = 20; y < 34; y++) { im.set(150, y, 0); im.set(151, y, 0); } // traço de uma letra (14 de altura)
+    const limpo = tiktok.semBordas(im);
+    expect(limpo.get(50, 2)).toBe(255);
+    expect(limpo.get(290, 20)).toBe(255);
+    expect(limpo.get(60, 10)).toBe(255);
+    expect(limpo.get(150, 25)).toBe(0);
+  });
+});
+
 describe('TikTok no lote', () => {
   it('o pedido é reconhecido como TikTok', async () => {
     const pedidos = criarPedidos(await lerZpl(g.arquivo, true));
