@@ -5,8 +5,12 @@
 - [x] Etapa 3 (adiantada): TikTok Shop — arquivo ^GFA, etiqueta girada/horizontal/vertical, lista extra, rastreio
       redesenhado, trava e par pelo rastreio (dígitos do Tracking number aprendidos pelo desenho; o Tesseract sozinho
       nunca acusa "lista de outro pedido").
-- [ ] Etapa 4: Mercado Livre.
-- [ ] Etapa 5: tela nova (abas das lojas, vários arquivos no mesmo lote).
+- [x] Etapa 4 (26/11): Mercado Livre — o TXT (etiqueta de envio + DANFE, ZPL de texto) desenhado no navegador
+      (`zpl-render.ts`), o Controle.pdf lido com o pdf.js (`public/vendor/pdfjs-6.5.438`), envio ↔ DANFE pela NF, venda
+      pelo Pack ID, pela Venda ou pelo Envio (modelo novo de 26/11), etiqueta 10x15 e lista extra. Sem OCR. Códigos de
+      barras e QR gerados pelo mesmo gerador do desktop (idênticos); gabarito em `src/test/fixtures/mercadolivre.json`.
+      Lote real de 26/11 (7 vendas): mesmos dados, vendas e SKUs do desktop, 7 prontos, rastreio/chave/QR lidos 7/7.
+- [x] Etapa 5: tela nova (abas das lojas, vários arquivos no mesmo lote).
 
 # Atualização 12/11
 - [x] Temas claro/escuro com escolha salva.

@@ -14,6 +14,16 @@ export async function sha256Hex(dados: BufferSource | string) {
   return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
+/** Mercado Livre: o hash do envio desenhado e o número do envio que vem do próprio ZPL (sem ler o código de barras),
+ * como no desktop (historico.identificar). */
+export async function identificarMl(envio: Gray, rastreio: string): Promise<Identidade> {
+  const prefixo = new TextEncoder().encode(`(${envio.w}, ${envio.h})`);
+  const tudo = new Uint8Array(prefixo.length + envio.d.length);
+  tudo.set(prefixo);
+  tudo.set(envio.d, prefixo.length);
+  return { hash: await sha256Hex(tudo), rastreio };
+}
+
 export async function identificar(envio: Gray): Promise<Identidade> {
   const prefixo = new TextEncoder().encode(`(${envio.w}, ${envio.h})`);
   const tudo = new Uint8Array(prefixo.length + envio.d.length);

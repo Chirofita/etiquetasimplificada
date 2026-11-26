@@ -1,0 +1,4 @@
+pdf.js 6.5.438 (Mozilla, Apache-2.0): pdfjs-dist@6.5.438, legacy/build/pdf.min.mjs e pdf.worker.min.mjs
+sem alteracoes (so a extensao .mjs -> .js, para qualquer servidor entregar como JavaScript).
+Usado so para ler o texto do Controle.pdf do Mercado Livre, no navegador (src/lib/etiqueta/mercadolivre.ts).
+npm: dist.shasum e7f8986ec4ea04057b5d9d2f0e5b63ea94d2303f

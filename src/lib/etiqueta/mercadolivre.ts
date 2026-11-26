@@ -1,0 +1,359 @@
+// Mercado Livre: etiqueta de envio + DANFE simplificado (ZPL de texto) e Controle.pdf (produtos de cada venda) —
+// tradução de mercadolivre.py do desktop.
+//
+// Nada aqui depende de OCR: o ZPL traz os dados como texto (Envio/Pack ID/Venda, rastreio, destinatário, NF, chave) e
+// o Controle.pdf também (SKU, quantidade, cor/tamanho). A etiqueta é desenhada por zpl-render a partir dos comandos,
+// então os códigos de barras saem com barras inteiras em qualquer escala.
+//
+// Etiqueta 10x15 (816 × 1200): envio e DANFE reduzidos a 62% e girados, um sobre o outro; embaixo, uma faixa em pé com
+// SKU, variação e quantidade e a chave de acesso redesenhada com barras de 2 pontos (a 62% ela teria barras de 1 ponto).
+import { Gray, line, paste, rectangle, rotate270, threshold } from './imagem';
+import { linhasReforco } from './reforco';
+import { unidadesDe } from './tiktok';
+import { escalar, simbolo } from './gerador';
+import { desenhar, escrever, larguraTexto, pyRound, rotulos, textoDoCampo, type Comando } from './zpl-render';
+
+export const ESCALA = 0.62;
+export const ROLO = [816, 1200] as const;
+
+export function eArquivoMl(texto: string) {
+  return texto.includes('^XA') && (texto.includes('"t":"lm"') || texto.includes('Logo_Meli') || texto.includes('Shipment_Number_Bar_Code'));
+}
+
+// ---------------------------------------------------------------- etiquetas do arquivo
+
+export interface DadosMl {
+  pack: string;
+  venda: string;
+  /** Modelo de 26/11/2026: número do envio (o mesmo dado do código de barras), no lugar do Pack ID / Venda. */
+  envio: string;
+  rastreio: string;
+  destinatario: string;
+  nf: string;
+  /** Chave de acesso da NF-e (44 dígitos), da DANFE ligada pela NF. */
+  chave?: string;
+}
+
+export interface PedidoMl {
+  envio: Comando[];
+  danfe: Comando[] | null;
+  dados: DadosMl;
+}
+
+/** Textos dos campos (^FD), na ordem, já sem os escapes ^FH. */
+export function campos(etiqueta: Comando[]): string[] {
+  const textos: string[] = [];
+  let hexa = false;
+  for (const [nome, param] of etiqueta) {
+    if (nome === 'FH') hexa = true;
+    else if (nome === 'FD') textos.push(textoDoCampo(param, hexa));
+    else if (nome === 'FS') hexa = false;
+  }
+  return textos;
+}
+
+/** Dados dos códigos de barras Code128 (^BC ... ^FD ... ^FS), sem os códigos de invocação (>: >;). */
+export function barras(etiqueta: Comando[]): string[] {
+  const dados: string[] = [];
+  let emCodigo = false;
+  for (const [nome, param] of etiqueta) {
+    if (nome === 'BC') emCodigo = true;
+    else if (nome === 'FD' && emCodigo) dados.push(param.replace(/>[0-9:;<=>]/g, ''));
+    else if (nome === 'FS') emCodigo = false;
+  }
+  return dados;
+}
+
+const digitos = (t: string) => t.replace(/\D/g, '');
+
+export function lerEnvio(etiqueta: Comando[]): DadosMl {
+  const cs = campos(etiqueta);
+  const texto = cs.join('\n');
+  const dados: DadosMl = { pack: '', venda: '', envio: '', rastreio: '', destinatario: '', nf: '' };
+  const rotulosId: [keyof DadosMl, string][] = [['pack', 'Pack ID:'], ['venda', 'Venda:'], ['envio', 'Envio:']];
+  cs.forEach((campo, k) => {
+    for (const [chave, rotulo] of rotulosId)
+      if (campo.trim().startsWith(rotulo)) dados[chave] = digitos(campo) + (k + 1 < cs.length ? digitos(cs[k + 1]) : ''); // "Envio: 461234" + "56789"
+  });
+  dados.rastreio = barras(etiqueta)[0] ?? '';
+  const nf = texto.match(/NF:\s*(\d+)/);
+  dados.nf = nf ? nf[1] : '';
+  // Destinatário: campo da zona do recebedor no formato "Nome (APELIDO)".
+  const destino = cs.find((c) => /\([\p{L}\p{N}_]{6,}\)\s*$/u.test(c)) ?? '';
+  dados.destinatario = destino.replace(/\s*\([^)]*\)\s*$/, '').trim();
+  return dados;
+}
+
+export function lerDanfe(etiqueta: Comando[]) {
+  const texto = campos(etiqueta).join('\n');
+  const numero = texto.match(/N\S*mero\s+([\d.,]+)\/S/);
+  const chave = barras(etiqueta).find((b) => /^\d{44}$/.test(b)) ?? '';
+  return { nf: numero ? digitos(numero[1]) : '', chave };
+}
+
+export const eDanfe = (etiqueta: Comando[]) => campos(etiqueta).some((c) => c.includes('DANFE') || c.includes('Chave de acesso'));
+
+/** Pedidos do arquivo, na ordem do arquivo. Cada envio é ligado à sua DANFE pelo número da NF (não pela ordem). */
+export function lerArquivo(texto: string): PedidoMl[] {
+  const etiquetas = rotulos(texto);
+  if (!etiquetas.length) throw new Error('Nenhuma etiqueta encontrada no arquivo do Mercado Livre.');
+  const envios = etiquetas.filter((e) => !eDanfe(e));
+  const danfes = new Map<string, Comando[]>();
+  for (const e of etiquetas) if (eDanfe(e)) danfes.set(lerDanfe(e).nf, e);
+  if (envios.length > 100) throw new Error('Limite de 100 pedidos por arquivo.');
+  const pedidos = envios.map((envio) => {
+    const dados = lerEnvio(envio);
+    const danfe = dados.nf ? danfes.get(dados.nf) ?? null : null;
+    if (dados.nf) danfes.delete(dados.nf);
+    if (danfe) dados.chave = lerDanfe(danfe).chave;
+    return { envio, danfe, dados };
+  });
+  if (danfes.size)
+    throw new Error(`${danfes.size} DANFE(s) sem etiqueta de envio correspondente (NF ${[...danfes.keys()].join(', ')}). Confira o arquivo.`);
+  return pedidos;
+}
+
+// ---------------------------------------------------------------- Controle.pdf
+
+export interface ProdutoMl {
+  titulo: string;
+  sku: string;
+  quantidade: string;
+  variacao: string;
+}
+export interface VendaMl {
+  pack: string;
+  venda: string;
+  envio: string;
+  comprador: string;
+  produtos: ProdutoMl[];
+}
+/** Uma página do PDF: largura e os textos com posição [x, y, tamanho, texto] (como o pypdf os entrega no desktop). */
+export interface PaginaPdf {
+  largura: number;
+  itens: [number, number, number, string][];
+}
+
+/** Vendas do PDF de controle, a partir dos textos de cada página: cada venda começa num código de identificação
+ * (coluna da esquerda); os produtos ficam na coluna da direita ("Rótulo: valor"; linha sem rótulo = nome do produto). */
+export function vendasDasPaginas(paginas: PaginaPdf[]): VendaMl[] {
+  const vendas: VendaMl[] = [];
+  for (const pagina of paginas) {
+    const meio = pagina.largura * 0.4; // coluna da esquerda x coluna dos produtos
+    const esquerda = pagina.itens.filter((p) => p[0] < meio).sort((a, b) => b[1] - a[1]);
+    const direita = pagina.itens.filter((p) => p[0] >= meio).sort((a, b) => pyRound(b[1]) - pyRound(a[1]) || a[0] - b[0]);
+    const inicios = esquerda.filter((p) => /^[A-Z0-9]{16,40}$/.test(p[3]));
+    inicios.forEach((inicio, k) => {
+      const topo = inicio[1] + 12;
+      const base = k + 1 < inicios.length ? inicios[k + 1][1] + 12 : -1;
+      const venda: VendaMl = { pack: '', venda: '', envio: '', comprador: '', produtos: [] };
+      for (const [, y, , texto] of esquerda) {
+        if (!(base < y && y <= topo)) continue;
+        if (texto.startsWith('Pack ID:')) venda.pack = digitos(texto);
+        else if (texto.startsWith('Venda:')) venda.venda = digitos(texto);
+        else if (texto.startsWith('Envio:')) venda.envio = digitos(texto);
+        else if (texto !== inicio[3] && !venda.comprador) venda.comprador = texto;
+      }
+      const linhas: [number, number, string][] = []; // junta pedaços na mesma linha (SKU: + valor)
+      for (const [, y, tamanho, texto] of direita) {
+        if (!(base < y && y <= topo)) continue;
+        if (linhas.length && Math.abs(linhas[linhas.length - 1][0] - y) < 2) linhas[linhas.length - 1][2] += ' ' + texto;
+        else linhas.push([y, tamanho, texto]);
+      }
+      type Produto = Omit<ProdutoMl, 'variacao'> & { variacao: string[] };
+      const produtos: Produto[] = [];
+      const novo = () => {
+        const p: Produto = { titulo: '', sku: '', quantidade: '', variacao: [] };
+        produtos.push(p);
+        return p;
+      };
+      let produto: Produto | null = null;
+      for (const [, , texto] of linhas) {
+        const rotulo = texto.match(/^([^:]{2,30}):\s*(.*)/);
+        if (!rotulo) {
+          produto = novo(); // linha sem "Rótulo:" = nome de um novo produto
+          produto.titulo = texto;
+          continue;
+        }
+        produto ??= novo();
+        const nome = rotulo[1].trim(), valor = rotulo[2].trim();
+        if (nome.toUpperCase() === 'SKU') {
+          if (produto.sku) produto = novo(); // outro SKU sem o nome antes: é outro produto
+          produto.sku = valor;
+        } else if (nome.toLowerCase() === 'quantidade') produto.quantidade = digitos(valor);
+        else produto.variacao.push(valor);
+      }
+      venda.produtos = produtos.map((p) => ({ ...p, variacao: p.variacao.join(', ') }));
+      vendas.push(venda);
+    });
+  }
+  if (!vendas.length) throw new Error('Nenhuma venda encontrada no PDF de controle do Mercado Livre.');
+  return vendas;
+}
+
+// Leitor de PDF: pdf.js (Mozilla), copiado em public/vendor (LEIA-ME.txt) e carregado só quando um PDF é aberto.
+interface ItemPdf {
+  str?: string;
+  transform?: number[];
+}
+interface Pdfjs {
+  GlobalWorkerOptions: { workerSrc: string };
+  getDocument(opcoes: Record<string, unknown>): {
+    promise: Promise<{
+      numPages: number;
+      getPage(n: number): Promise<{ view: number[]; getTextContent(): Promise<{ items: ItemPdf[] }> }>;
+    }>;
+    destroy(): Promise<void>;
+  };
+}
+const PDFJS = '/vendor/pdfjs-6.5.438';
+let carregarPdfjs = async (): Promise<Pdfjs> => {
+  const m = (await import(/* @vite-ignore */ `${PDFJS}/pdf.min.js`)) as Pdfjs;
+  m.GlobalWorkerOptions.workerSrc = `${PDFJS}/pdf.worker.min.js`;
+  return m;
+};
+/** Troca a forma de carregar o pdf.js (testes no Node: os mesmos arquivos, lidos do disco). */
+export function usarPdfjs(carregar: () => Promise<Pdfjs>) {
+  let pronto: Promise<Pdfjs> | null = null;
+  carregarPdfjs = () => (pronto ??= carregar());
+}
+
+/** Textos com posição de cada página (a posição é a do início do texto, na página, como no desktop). */
+export async function paginasDoPdf(dados: Uint8Array): Promise<PaginaPdf[]> {
+  const pdfjs = await carregarPdfjs();
+  const tarefa = pdfjs.getDocument({ data: dados, isEvalSupported: false, verbosity: 0 });
+  try {
+    const doc = await tarefa.promise;
+    const paginas: PaginaPdf[] = [];
+    for (let n = 1; n <= doc.numPages; n++) {
+      const pagina = await doc.getPage(n);
+      const itens: PaginaPdf['itens'] = [];
+      for (const item of (await pagina.getTextContent()).items) {
+        const texto = (item.str ?? '').trim();
+        if (!texto || !item.transform) continue;
+        const [, , c, d, x, y] = item.transform;
+        itens.push([x, y, Math.hypot(c, d), texto]);
+      }
+      paginas.push({ largura: pagina.view[2] - pagina.view[0], itens });
+    }
+    return paginas;
+  } finally {
+    await tarefa.destroy();
+  }
+}
+
+export async function lerControlePdf(dados: Uint8Array): Promise<VendaMl[]> {
+  let paginas: PaginaPdf[];
+  try {
+    paginas = await paginasDoPdf(dados);
+  } catch (e) {
+    throw new Error(`Não foi possível ler o PDF (${(e as Error).message}).`);
+  }
+  return vendasDasPaginas(paginas);
+}
+
+function corresponde(dados: Partial<DadosMl>, venda: VendaMl) {
+  if (dados.pack && [venda.pack, venda.venda].includes(dados.pack)) return true;
+  if (dados.venda && [venda.venda, venda.pack].includes(dados.venda)) return true;
+  // Modelo de 26/11/2026: etiqueta e PDF trazem o número do envio (o mesmo dado do código de barras).
+  return !!venda.envio && (venda.envio === dados.envio || venda.envio === dados.rastreio);
+}
+
+/** A venda do PDF que corresponde à etiqueta (pelo Pack ID, pelo número da venda ou pelo número do envio). Várias
+ * vendas no mesmo envio (mesmo pacote, uma etiqueta só) saem juntas: todos os produtos vão para a etiqueta. */
+export function casar(dados: Partial<DadosMl>, vendas: VendaMl[]): VendaMl | null {
+  const achadas = vendas.filter((v) => corresponde(dados, v));
+  if (achadas.length <= 1) return achadas[0] ?? null;
+  return { ...achadas[0], produtos: achadas.flatMap((v) => v.produtos) };
+}
+
+/** Mesmo formato do resumo da Shopee: 'SKU | QTD | PRODUTO | VARIAÇÃO' por produto, e o SKU do cabeçalho. */
+export function resumoDaVenda(venda: Pick<VendaMl, 'produtos'>): [string, string] {
+  const linhas: string[] = [], skus: string[] = [];
+  for (const p of venda.produtos) {
+    const quantidade = /^[1-9]\d*$/.test(p.quantidade || '') ? p.quantidade : 'NÃO LIDA';
+    linhas.push([p.sku || 'NÃO LIDO', quantidade, p.titulo, p.variacao].map((v) => v.split('|').join('/')).join(' | '));
+    skus.push(p.sku);
+  }
+  return [linhas.join('\n'), skus.length && skus.every(Boolean) ? skus.join(' | ') : ''];
+}
+
+// ---------------------------------------------------------------- etiqueta 10x15
+
+/** O que não muda com o SKU nem com o resumo: envio e DANFE desenhados (tamanho real, para a prévia, e a 62%, para a
+ * etiqueta) e o símbolo da chave de acesso. Desenhar é a parte lenta (texto e códigos): feito uma vez por pedido. */
+export interface PecasMl {
+  envio: Gray;
+  danfe: Gray | null;
+  envio62: Gray;
+  danfe62: Gray | null;
+  chave: Gray | null;
+}
+
+export async function prepararPecas(pedido: PedidoMl): Promise<PecasMl> {
+  const envio = (await desenhar(pedido.envio)).imagem;
+  const envio62 = (await desenhar(pedido.envio, ESCALA)).imagem;
+  const danfe = pedido.danfe ? (await desenhar(pedido.danfe)).imagem : null;
+  const danfe62 = pedido.danfe ? (await desenhar(pedido.danfe, ESCALA)).imagem : null;
+  const chave = pedido.dados.chave ? await simbolo(pedido.dados.chave, 'Code128') : null;
+  return { envio, danfe, envio62, danfe62, chave };
+}
+
+/** Diminui a fonte até caber; se ainda não couber, corta com '…' (_texto_que_cabe do desktop, em negrito). */
+function caber(texto: string, largura: number, tamanho: number, minimo = 14): [string, number] {
+  while (tamanho > minimo && larguraTexto(texto, tamanho) > largura) tamanho--;
+  while (larguraTexto(texto, tamanho) > largura && texto.length > 4) texto = texto.slice(0, -2) + '…';
+  return [texto, tamanho];
+}
+
+/** Etiqueta 10x15: envio em cima, DANFE embaixo (girados), e a faixa com SKU, variação e quantidade (ou "N ITENS •
+ * VER LISTA" + etiqueta extra com a lista) e a chave de acesso redesenhada. O texto da faixa sai na mesma altura e
+ * com a mesma medida do desktop (escrever / larguraTexto). */
+export function compor(pecas: PecasMl, resumo: string, sku = ''): { imagem: Gray; listaExtra: boolean } {
+  const blocos = [pecas.envio62, ...(pecas.danfe62 ? [pecas.danfe62] : [])];
+  const deitado = new Gray(blocos.reduce((a, b) => a + b.w, 0) + 14 * (blocos.length - 1), Math.max(...blocos.map((b) => b.h)));
+  let x = 0;
+  blocos.forEach((bloco, k) => {
+    paste(deitado, bloco, x, 0);
+    x += bloco.w;
+    if (k + 1 < blocos.length) {
+      for (let y = 0; y < deitado.h; y += 18) line(deitado, x + 7, y, x + 7, y + 8, 0);
+      x += 14;
+    }
+  });
+  const emPe = rotate270(deitado); // envio em cima, DANFE embaixo
+  if (emPe.w > ROLO[0] || emPe.h > ROLO[1] - 120) throw new Error('Etiqueta do Mercado Livre maior que o esperado; não coube no rolo 10x15.');
+  const rolo = new Gray(ROLO[0], ROLO[1]);
+  paste(rolo, emPe, Math.floor((ROLO[0] - emPe.w) / 2), 0);
+  let y0 = emPe.h + 6;
+  line(rolo, 8, y0, ROLO[0] - 8, y0, 0, 2);
+  y0 += 8;
+  // Faixa: SKU, variação e quantidade (ou resumo de vários itens) + chave de acesso redesenhada.
+  const linhas = linhasReforco(resumo || (sku ? `${sku} | ? | | ` : ''));
+  const caixa = [ROLO[0] - 128, y0, ROLO[0] - 8, y0 + 74] as const;
+  let rotulo: string, valor: string, extra: boolean;
+  if (linhas.length === 1) {
+    const [codigo, quantidade, variacao] = linhas[0];
+    let [t, tam] = caber(`SKU ${codigo}`, caixa[0] - 24, 32);
+    escrever(rolo, t, 12, y0, tam);
+    [t, tam] = caber(variacao, caixa[0] - 24, 22);
+    escrever(rolo, t, 12, y0 + 40, tam);
+    [rotulo, valor, extra] = ['QNT', quantidade, false];
+  } else {
+    const [t, tam] = caber(`${linhas.length} ITENS • ${unidadesDe(linhas)}`, caixa[0] - 24, 30);
+    escrever(rolo, t, 12, y0, tam);
+    escrever(rolo, 'VER LISTA NA ETIQUETA SEGUINTE', 12, y0 + 40, 18);
+    [rotulo, valor, extra] = ['ITENS', String(linhas.length), true];
+  }
+  rectangle(rolo, caixa[0], caixa[1], caixa[2], caixa[3], { outline: 0, width: 3 });
+  escrever(rolo, rotulo, caixa[0] + 10, caixa[1] + 6, 14);
+  const [t, tam] = caber(valor, caixa[2] - caixa[0] - 60, 46);
+  escrever(rolo, t, caixa[0] + 54, caixa[1] + 8, tam);
+  if (pecas.chave) {
+    const y = y0 + 84;
+    const codigo = escalar(pecas.chave, 2, Math.max(20, ROLO[1] - y - 26));
+    escrever(rolo, 'CHAVE DE ACESSO', 12, y, 12);
+    paste(rolo, codigo, Math.floor((ROLO[0] - codigo.w) / 2), y + 14);
+  }
+  return { imagem: threshold(rolo), listaExtra: extra };
+}

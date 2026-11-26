@@ -19,8 +19,8 @@ export interface Controle {
   /** A pessoa comparou o ID impresso e clicou em Conferido (F2). */
   parConferido?: boolean;
   /** Loja do pedido (ausente = Shopee). Vai junto para o histórico, para reexportar igual. */
-  loja?: 'shopee' | 'tiktok';
-  /** TikTok: os produtos não couberam no painel/faixa e sai uma etiqueta a mais com a lista. */
+  loja?: 'shopee' | 'tiktok' | 'mercadolivre';
+  /** TikTok e Mercado Livre: os produtos não couberam no painel/faixa e sai uma etiqueta a mais com a lista. */
   listaExtra?: boolean;
   /** A etiqueta foi montada girada para o rolo 10×15 (a numeração vai no canto de quem lê). */
   girada?: boolean;

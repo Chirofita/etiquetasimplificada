@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Gray, fromPngBlob, rotate270, toPngBlob } from '@/lib/etiqueta/imagem';
 import { gerarZpl, lerZpl } from '@/lib/etiqueta/zpl';
 import { ORIENTACOES, type Orientacao } from '@/lib/etiqueta/montagem';
-import { aprenderConferencia, criarPedidos, lojaDe, montar, paginasExtras, processar, type Configuracao, type Pedido } from '@/lib/etiqueta/lote';
+import { aprenderConferencia, criarPedidos, criarPedidosMl, ligarControle, lojaDe, montar, paginasExtras, processar, type Configuracao, type Loja, type Pedido } from '@/lib/etiqueta/lote';
+import { eArquivoMl, lerControlePdf, type VendaMl } from '@/lib/etiqueta/mercadolivre';
 import * as letras from '@/lib/etiqueta/letras';
 import { classificar, registrar, type RegistroEtiqueta, type Situacao } from '@/lib/etiqueta/historico';
 import { destaqueQuantidade } from '@/lib/etiqueta/quantidade';
@@ -34,21 +35,22 @@ interface Exportavel {
   /** TikTok: etiquetas extras com a lista do pedido, logo depois da etiqueta (não numeradas, como no desktop). */
   extras: Gray[];
 }
-const NOMES_LOJA = { shopee: 'Shopee', tiktok: 'TikTok Shop' } as const;
+const NOMES_LOJA = { shopee: 'Shopee', tiktok: 'TikTok Shop', mercadolivre: 'Mercado Livre' } as const;
 const LIMITE_PEDIDOS = 300; // vários arquivos juntos (cada arquivo: até 100), como no desktop
 
 // Tela inicial (como a do desktop): cartão central com as abas das lojas, a área de arquivos e os Ajustes recolhidos.
 type LojaAba = 'shopee' | 'mercado-livre' | 'tiktok';
 const LOJAS: { id: LojaAba; nome: string; logo: string; logoClaro?: string; emBreve?: boolean }[] = [
   { id: 'shopee', nome: 'Shopee', logo: '/icones/shopee_aba.png' },
-  { id: 'mercado-livre', nome: 'Mercado Livre', logo: '/icones/mercadolivre_aba.png', emBreve: true },
+  { id: 'mercado-livre', nome: 'Mercado Livre', logo: '/icones/mercadolivre_aba.png' },
   { id: 'tiktok', nome: 'TikTok Shop', logo: '/icones/tiktok_aba.png', logoClaro: '/icones/tiktok_aba_claro.png' },
 ];
+const ABA_DA_LOJA: Record<Loja, LojaAba> = { shopee: 'shopee', tiktok: 'tiktok', mercadolivre: 'mercado-livre' };
 const DICAS: Record<LojaAba | 'misto', [string, string]> = {
   shopee: ['Abra o TXT ou ZPL da Shopee', 'Use "Etiqueta de Envio e Lista de Empacotamento" para sair com SKU.'],
-  'mercado-livre': ['Mercado Livre: em breve no site', 'Por enquanto, use o programa de desktop para as etiquetas do Mercado Livre.'],
+  'mercado-livre': ['Abra o TXT e o Controle.pdf do Mercado Livre', 'Selecione os dois arquivos juntos (ou arraste os dois): o SKU, a quantidade e a variação vêm do PDF.'],
   tiktok: ['Abra o TXT do TikTok Shop', 'Use "Shipping label + Packing slip" do Seller Center.'],
-  misto: ['Abra o TXT ou ZPL dos pedidos', 'Shopee e TikTok Shop — inclusive juntos.'],
+  misto: ['Abra o TXT ou ZPL dos pedidos', 'Shopee, TikTok Shop e Mercado Livre — inclusive juntos.'],
 };
 
 /** Opções em pílulas (como os Ajustes do desktop). */
@@ -197,11 +199,14 @@ export default function EtiquetaSimplificada() {
   async function processarLote(entradaLista: Pedido[], c: Configuracao) {
     const lista = [...entradaLista];
     setOcupado(true);
-    setProgresso({ feito: 0, total: lista.length, etapa: 'Carregando o leitor de texto (OCR)…' });
-    try {
-      await prepararOcr();
-    } catch {
-      setAviso({ tipo: 'erro', texto: 'Não foi possível carregar o OCR (precisa de internet na primeira vez). Digite os SKUs manualmente.' });
+    // Mercado Livre não usa OCR (os dados vêm do ZPL e do PDF): o leitor só carrega se houver Shopee ou TikTok.
+    if (lista.some((p) => lojaDe(p) !== 'mercadolivre')) {
+      setProgresso({ feito: 0, total: lista.length, etapa: 'Carregando o leitor de texto (OCR)…' });
+      try {
+        await prepararOcr();
+      } catch {
+        setAviso({ tipo: 'erro', texto: 'Não foi possível carregar o OCR (precisa de internet na primeira vez). Digite os SKUs manualmente.' });
+      }
     }
     for (let i = 0; i < lista.length; i++) {
       setProgresso({ feito: i, total: lista.length, etapa: `Lendo pedido ${i + 1} de ${lista.length}…` });
@@ -223,24 +228,59 @@ export default function EtiquetaSimplificada() {
     setOcupado(false);
   }
 
-  /** Abre um ou vários arquivos (Shopee e TikTok Shop podem vir juntos no mesmo lote), como no desktop. Arquivo
-   * recusado não impede os outros: a recusa é avisada. Os pedidos são numerados em sequência no lote. */
+  /** Abre um ou vários arquivos (Shopee, TikTok Shop e Mercado Livre podem vir juntos no mesmo lote), como no desktop.
+   * Arquivo recusado não impede os outros: a recusa é avisada. Os pedidos são numerados em sequência no lote.
+   * Mercado Livre: o Controle.pdf (produtos de cada venda) vem junto com o TXT; aberto sozinho depois, liga as vendas
+   * aos pedidos do lote aberto que estavam sem venda. */
   async function abrir(arquivos: File[]) {
     if (ocupado || !arquivos.length) return;
     setAviso(null);
     const lista: Pedido[] = [], recusados: string[] = [];
-    for (const f of arquivos) {
+    const ehPdf = (f: File) => /\.pdf$/i.test(f.name);
+    let vendas: VendaMl[] | null = null;
+    const pdfs: string[] = [];
+    for (const f of arquivos.filter(ehPdf)) {
       try {
         if (f.size > 25 * 1024 * 1024) throw new Error('limite de 25 MB por arquivo.');
-        if (/\.(pdf|rar|zip)$/i.test(f.name)) throw new Error('PDF, RAR e ZIP não são aceitos; abra o TXT/ZPL original da Shopee ou da TikTok Shop.');
-        for (const p of criarPedidos(await lerZpl(await f.text(), true))) lista.push({ ...p, numero: lista.length + 1, arquivo: f.name });
+        vendas = [...(vendas ?? []), ...(await lerControlePdf(new Uint8Array(await f.arrayBuffer())))];
+        pdfs.push(f.name);
+      } catch (e) {
+        recusados.push(`${f.name}: ${(e as Error).message} Em PDF, só o Controle.pdf do Mercado Livre é aceito.`);
+      }
+    }
+    const nomePdf = pdfs.join(', ');
+    const textos = arquivos.filter((f) => !ehPdf(f));
+    if (!textos.length && vendas && ref.current.some((p) => lojaDe(p) === 'mercadolivre')) {
+      const { pedidos: novos, ligados } = ligarControle(ref.current, vendas, nomePdf);
+      ref.current = novos;
+      setPedidos(novos);
+      setAviso(ligados
+        ? { tipo: 'ok', texto: `${nomePdf}: ${ligados} pedido(s) do Mercado Livre ligados às vendas do PDF.` }
+        : { tipo: 'erro', texto: `${nomePdf}: nenhuma venda deste PDF corresponde aos pedidos do Mercado Livre que estavam sem venda.` });
+      if (ligados) processarLote(novos, cfg);
+      return;
+    }
+    for (const f of textos) {
+      try {
+        if (f.size > 25 * 1024 * 1024) throw new Error('limite de 25 MB por arquivo.');
+        if (/\.(rar|zip)$/i.test(f.name)) throw new Error('RAR e ZIP não são aceitos; extraia e abra o TXT/ZPL original (no Mercado Livre, o TXT e o Controle.pdf).');
+        const texto = await f.text();
+        const novos = eArquivoMl(texto) ? criarPedidosMl(texto, vendas, nomePdf) : criarPedidos(await lerZpl(texto, true));
+        for (const p of novos) lista.push({ ...p, numero: lista.length + 1, arquivo: f.name });
       } catch (e) {
         recusados.push(`${f.name}: ${(e as Error).message}`);
       }
     }
-    if (!lista.length) return setAviso({ tipo: 'erro', texto: `Arquivo não suportado:\n${recusados.join('\n')}` });
+    if (!lista.length)
+      return setAviso({ tipo: 'erro', texto: recusados.length ? `Arquivo não suportado:\n${recusados.join('\n')}` : 'Controle.pdf lido, mas falta o TXT do Mercado Livre: selecione o TXT e o Controle.pdf juntos.' });
     if (lista.length > LIMITE_PEDIDOS) return setAviso({ tipo: 'erro', texto: `${lista.length} pedidos: o limite é ${LIMITE_PEDIDOS} por vez. Abra menos arquivos.` });
-    if (recusados.length) setAviso({ tipo: 'erro', texto: `Alguns arquivos não foram abertos (os demais foram abertos normalmente):\n${recusados.join('\n')}` });
+    const avisos: string[] = [];
+    if (recusados.length) avisos.push(`Alguns arquivos não foram abertos (os demais foram abertos normalmente):\n${recusados.join('\n')}`);
+    const pedidosMl = lista.filter((p) => p.ml);
+    if (pedidosMl.length && !vendas) avisos.push('Mercado Livre: falta o Controle.pdf (é dele que vêm o SKU, a quantidade e a variação). Abra o PDF agora (só ele) ou abra o TXT e o PDF juntos.');
+    else if (pedidosMl.some((p) => !p.ml!.venda))
+      avisos.push(`Mercado Livre: ${pedidosMl.filter((p) => !p.ml!.venda).length} de ${pedidosMl.length} pedido(s) não estão no Controle.pdf aberto (PDF de outro lote?). Confira antes de imprimir.`);
+    if (avisos.length) setAviso({ tipo: 'erro', texto: avisos.join('\n\n') });
     setPedidos(lista);
     setFiltro(''); setSalvos(new Set()); setSemNumero(0);
     ref.current = lista;
@@ -346,7 +386,9 @@ export default function EtiquetaSimplificada() {
     const saida = prepararSaida(items, numerar && formato !== 'png');
     items = saida.ordenados;
     const soTiktok = items.every((i) => i.controle?.loja === 'tiktok');
-    const nome = `${semExtensao(origem || 'etiquetas')}-${soTiktok ? 'tiktok-' : ''}${orientacao}.${formato}`;
+    // Mercado Livre sai sempre no rolo 10x15 (layout único), como no desktop.
+    const modo = items.every((i) => i.controle?.loja === 'mercadolivre') ? 'mercadolivre-rolo' : `${soTiktok ? 'tiktok-' : ''}${orientacao}`;
+    const nome = `${semExtensao(origem || 'etiquetas')}-${modo}.${formato}`;
     let conteudo: Blob | string;
     try {
       // Cada etiqueta numerada e, logo depois, as extras com a lista do pedido (TikTok), sem número.
@@ -414,8 +456,9 @@ export default function EtiquetaSimplificada() {
   const podeExportar = !ocupado && !enviando && selecionados.length > 0;
   const atual = pedidos[indice];
   const exportaveis = (lista: Pedido[]): Exportavel[] => lista.flatMap((p) => p.resultado ? [{ numero: p.numero, resultado: p.resultado, sku: p.sku, controle: p.controle, identidade: p.identidade, extras: paginasExtras(p.controle, p.sku, p.lista) }] : []);
-  // A Packing List da TikTok já vem em pé; a lista da Shopee vem deitada.
-  const listaGirada = useMemo(() => (atual ? (lojaDe(atual) === 'tiktok' ? atual.lista : rotate270(atual.lista)) : null), [atual?.lista]);
+  // A Packing List da TikTok e a DANFE do Mercado Livre já vêm em pé; a lista da Shopee vem deitada.
+  const listaGirada = useMemo(() => (atual ? (lojaDe(atual) !== 'shopee' ? atual.lista : rotate270(atual.lista)) : null), [atual?.lista]);
+  const doMl = !!atual && lojaDe(atual) === 'mercadolivre';
   const lojasDoLote = new Set(pedidos.map(lojaDe));
   const lojaDoLote = lojasDoLote.size === 1 ? [...lojasDoLote][0] : null; // lote misto: sem cor de loja
 
@@ -430,12 +473,12 @@ export default function EtiquetaSimplificada() {
   const status = pedidos.length
     ? `${pedidos.length} pedidos (${ORIENTACOES[orientacao]}) • ${selecionados.length} selecionados • ${prontos.length} prontos. ` +
       (ocupado ? 'Lendo SKUs / gerando, aguarde…' : podeExportar ? 'Salve os selecionados em TXT ou PDF.' : 'Selecione pedidos prontos para salvar.')
-    : `Abra o arquivo original (TXT/ZPL) da Shopee ou da TikTok Shop. Um ou vários arquivos, até ${LIMITE_PEDIDOS} pedidos.`;
+    : `Abra o arquivo original (TXT/ZPL) da Shopee, da TikTok Shop ou do Mercado Livre (com o Controle.pdf). Um ou vários arquivos, até ${LIMITE_PEDIDOS} pedidos.`;
 
   // Cor de destaque: a da loja do lote (lote misto: neutro); sem lote, a da aba escolhida.
-  const lojaDestaque = pedidos.length ? (lojaDoLote ?? 'nenhuma') : lojaEscolhida;
-  const contagemLoja = (id: LojaAba) => pedidos.filter((p) => (id === 'tiktok' ? lojaDe(p) === 'tiktok' : id === 'shopee' ? lojaDe(p) === 'shopee' : false)).length;
-  const [tituloArea, dicaArea] = DICAS[pedidos.length ? (lojaDoLote ?? 'misto') : lojaEscolhida];
+  const lojaDestaque = pedidos.length ? (lojaDoLote ? ABA_DA_LOJA[lojaDoLote] : 'nenhuma') : lojaEscolhida;
+  const contagemLoja = (id: LojaAba) => pedidos.filter((p) => ABA_DA_LOJA[lojaDe(p)] === id).length;
+  const [tituloArea, dicaArea] = DICAS[pedidos.length ? (lojaDoLote ? ABA_DA_LOJA[lojaDoLote] : 'misto') : lojaEscolhida];
   const resumoAjustes = [
     orientacao === 'horizontal-rolo' ? 'Girado 10×15' : orientacao === 'vertical' ? 'Vertical' : 'Horizontal', `${dpi} DPI`,
     gerarResumo ? 'com resumo' : 'sem resumo', numerar ? 'numeradas' : 'sem número', agrupada ? 'agrupada por SKU e tamanho' : 'ordem do arquivo',
@@ -463,7 +506,7 @@ export default function EtiquetaSimplificada() {
       </header>
 
       <main className="mx-auto w-full max-w-7xl flex-1 space-y-4 px-4 py-5 sm:px-6">
-        <input ref={entrada} type="file" multiple accept=".txt,.zpl,text/plain" className="hidden" onChange={(e) => { abrir([...(e.target.files ?? [])]); e.target.value = ''; }} />
+        <input ref={entrada} type="file" multiple accept=".txt,.zpl,.pdf,text/plain,application/pdf" className="hidden" onChange={(e) => { abrir([...(e.target.files ?? [])]); e.target.value = ''; }} />
 
         {/* ================= Cartão central ================= */}
         <section className="mx-auto w-full max-w-[860px] overflow-hidden rounded-xl border border-marca-borda bg-surface">
@@ -478,7 +521,7 @@ export default function EtiquetaSimplificada() {
                   className={`flex flex-col items-center gap-1 rounded-lg px-2 py-2 transition ${ativa ? 'bg-marca-fundo text-marca-texto' : 'text-marca-suave hover:text-marca-texto'} disabled:cursor-default`}>
                   <img src={tema === 'claro' && l.logoClaro ? l.logoClaro : l.logo} alt="" className="h-[26px] w-auto" />
                   <span className="text-sm font-bold">{l.nome}</span>
-                  <span className="min-h-4 text-xs text-marca-roxo">{pedidos.length ? (n ? `${n} pedido${n !== 1 ? 's' : ''}` : '') : l.emBreve ? 'em breve' : ''}</span>
+                  <span className="min-h-4 text-xs text-marca-roxo">{pedidos.length ? (n ? `${n} pedido${n !== 1 ? 's' : ''}` : '') : ''}</span>
                 </button>
               );
             })}
@@ -491,7 +534,7 @@ export default function EtiquetaSimplificada() {
               <div className={`flex flex-col items-center justify-center rounded-lg border-2 border-dashed px-4 py-10 text-center transition ${arrastando ? 'border-marca-rosa bg-marca-fundo' : 'border-marca-borda'}`}>
                 <p className="text-lg font-bold">{tituloArea}</p>
                 <p className="mb-5 mt-1 text-sm text-marca-suave">{dicaArea}</p>
-                <button className="botao-principal px-6 py-3 text-base" disabled={ocupado || lojaEscolhida === 'mercado-livre'} onClick={() => entrada.current?.click()}>⤒  Escolher arquivos</button>
+                <button className="botao-principal px-6 py-3 text-base" disabled={ocupado} onClick={() => entrada.current?.click()}>⤒  Escolher arquivos</button>
                 <p className="mt-4 text-xs text-marca-suave">Um ou vários arquivos de uma vez (pode arrastar aqui) • até {LIMITE_PEDIDOS} pedidos</p>
                 <p className="mt-1 text-xs text-marca-suave">O arquivo é lido no seu navegador; nada é enviado para servidores (exceto se você usar o PrintNode).</p>
               </div>
@@ -591,16 +634,18 @@ export default function EtiquetaSimplificada() {
               <span className="font-semibold">SKU</span>
               <input className="campo min-w-[240px] flex-1 font-mono" value={atual.sku} disabled={ocupado}
                 onChange={(e) => atualizar(indice, { sku: e.target.value, resultado: null, erro: 'Atualize a prévia após editar.' })} />
-              <span className="font-semibold">Início da tabela</span>
-              <input type="number" className="campo w-24" min={0} max={815} value={atual.top} disabled={ocupado}
-                onChange={(e) => atualizar(indice, { top: Number(e.target.value), resultado: null, erro: 'Atualize a prévia após editar.' })} />
+              {!doMl && (<>
+                <span className="font-semibold">Início da tabela</span>
+                <input type="number" className="campo w-24" min={0} max={815} value={atual.top} disabled={ocupado}
+                  onChange={(e) => atualizar(indice, { top: Number(e.target.value), resultado: null, erro: 'Atualize a prévia após editar.' })} />
+              </>)}
               <button className="botao" disabled={ocupado} onClick={atualizarPrevia}>Atualizar prévia</button>
               <button className="botao-principal" disabled={ocupado} onClick={conferido} title="Conferi na declaração: confirma e abre o próximo pendente">Conferido ✓ (F2)</button>
             </div>
             <p className={`mt-3 text-sm ${atual.erro || pendencias(atual).length ? 'text-error' : 'text-marca-roxo'}`}>
               {atual.erro || (pendencias(atual).length
                 ? `A conferir: ${pendencias(atual).join('; ')}.`
-                : `${destaqueQuantidade(atual.controle?.resumo ?? '') ? destaqueQuantidade(atual.controle?.resumo ?? '') + ' • ' : ''}${lojaDe(atual) === 'tiktok' ? 'TikTok Shop • ' : ''}${atual.resultado && atual.controle?.loja === 'tiktok' && atual.controle.listaExtra ? '+ etiqueta(s) com a lista do pedido • ' : ''}Pronto para salvar. Você pode revisar ou corrigir este pedido se necessário.`)}
+                : `${destaqueQuantidade(atual.controle?.resumo ?? '') ? destaqueQuantidade(atual.controle?.resumo ?? '') + ' • ' : ''}${lojaDe(atual) !== 'shopee' ? `${NOMES_LOJA[lojaDe(atual)]} • ` : ''}${atual.resultado && atual.controle?.loja !== 'shopee' && atual.controle?.listaExtra ? '+ etiqueta(s) com a lista do pedido • ' : ''}Pronto para salvar. Você pode revisar ou corrigir este pedido se necessário.`)}
             </p>
           </section>
         )}
@@ -609,7 +654,7 @@ export default function EtiquetaSimplificada() {
         <section className="rounded-lg border border-marca-borda bg-surface">
           <nav className="flex flex-wrap border-b border-marca-borda bg-marca-lilas">
             {ABAS.map(([k, t]) => (
-              <button key={k} className={`px-4 py-2 text-sm font-semibold ${aba === k ? 'border-b-2 border-marca-roxo bg-surface text-marca-roxo' : 'text-marca-suave hover:text-marca-escuro'}`} onClick={() => setAba(k)}>{t}</button>
+              <button key={k} className={`px-4 py-2 text-sm font-semibold ${aba === k ? 'border-b-2 border-marca-roxo bg-surface text-marca-roxo' : 'text-marca-suave hover:text-marca-escuro'}`} onClick={() => setAba(k)}>{k === 'lista' && doMl ? 'DANFE original' : t}</button>
             ))}
           </nav>
           <div className="p-4">
@@ -652,8 +697,8 @@ function TabelaLote({ pedidos, ocupado, indice, escolher, alternar, abrirPedido,
   if (!pedidos.length)
     return (
       <button onClick={abrirArquivo} className={`flex w-full flex-col items-center justify-center rounded-lg border-2 border-dashed px-6 py-16 text-center ${arrastando ? 'border-marca-rosa bg-marca-lilas' : 'border-marca-borda'}`}>
-        <span className="text-lg font-semibold text-marca-escuro">Arraste aqui o TXT/ZPL original da Shopee ou da TikTok Shop</span>
-        <span className="mt-1 text-sm text-marca-suave">ou clique para escolher • Shopee: "Etiqueta de Envio e Lista de Empacotamento" • TikTok: "Shipping label + Packing slip" • até 100 pedidos / 25 MB</span>
+        <span className="text-lg font-semibold text-marca-escuro">Arraste aqui o TXT/ZPL original da Shopee, da TikTok Shop ou do Mercado Livre</span>
+        <span className="mt-1 text-sm text-marca-suave">ou clique para escolher • Shopee: "Etiqueta de Envio e Lista de Empacotamento" • TikTok: "Shipping label + Packing slip" • Mercado Livre: o TXT e o Controle.pdf juntos • até 100 pedidos / 25 MB</span>
         <span className="mt-3 text-xs text-marca-suave">O arquivo é lido no seu navegador; nada é enviado para servidores (exceto se você usar o PrintNode).</span>
       </button>
     );
@@ -724,7 +769,7 @@ function DadosControle({ pedido, ocupado, mudar }: { pedido: Pedido; ocupado: bo
         <span className="font-semibold">Resumo: SKU | QTD | PRODUTO | VARIAÇÃO (uma linha por produto)</span>
         <textarea className="campo mt-1 h-40 w-full font-mono" disabled={ocupado} value={c.resumo} onChange={(e) => editar('resumo', e.target.value)} />
       </label>
-      <p className="text-marca-roxo">{c.aviso || 'Dados reconhecidos por OCR. Quantidades corrigidas atualizam o destaque após gerar a prévia; a tabela original é preservada.'}</p>
+      <p className="text-marca-roxo">{c.aviso || (pedido.ml ? 'Dados do ZPL e do Controle.pdf do Mercado Livre (sem OCR).' : 'Dados reconhecidos por OCR. Quantidades corrigidas atualizam o destaque após gerar a prévia; a tabela original é preservada.')}</p>
       <p className="text-marca-suave">Ao corrigir o resumo, clique em Atualizar prévia para refazer o reforço. A correção muda o reforço e o resumo.txt; a tabela original permanece na imagem.</p>
     </div>
   );

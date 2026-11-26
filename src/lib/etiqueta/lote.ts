@@ -1,16 +1,28 @@
 // Processamento do lote: para cada pedido, identidade (repetidas), SKU, dados de controle e montagem.
-// Shopee (Z64) e TikTok Shop (^GFA) — a loja é reconhecida pelo tamanho das imagens.
+// Shopee (Z64) e TikTok Shop (^GFA) — a loja é reconhecida pelo tamanho das imagens. Mercado Livre (ZPL de texto +
+// Controle.pdf): sem OCR, os dados vêm exatos do arquivo e do PDF.
 import { Gray, rotate270 } from './imagem';
 import { aplicarSku, lerControle, lerSku, type Controle } from './controle';
-import { identificar, type Identidade } from './identidade';
+import { identificar, identificarMl, type Identidade } from './identidade';
 import { juntar, type Orientacao } from './montagem';
 import type { Situacao } from './historico';
 import { celulas, travados, travarTiktok } from './trava';
 import * as layout from './layout';
 import * as letras from './letras';
+import * as mercadolivre from './mercadolivre';
 import * as tiktok from './tiktok';
 
-export type Loja = 'shopee' | 'tiktok';
+export type Loja = 'shopee' | 'tiktok' | 'mercadolivre';
+
+/** Mercado Livre: o pedido como está no ZPL, as peças já desenhadas e a venda do Controle.pdf ligada a ele. */
+export interface PedidoMlSite {
+  pedido: mercadolivre.PedidoMl;
+  /** Envio e DANFE desenhados (feito no processamento, uma vez por pedido). */
+  pecas: mercadolivre.PecasMl | null;
+  venda: mercadolivre.VendaMl | null;
+  /** Nome do Controle.pdf ligado ('' = nenhum PDF aberto). */
+  pdf: string;
+}
 
 export interface Pedido {
   numero: number;
@@ -30,6 +42,8 @@ export interface Pedido {
   codigos?: tiktok.CodigosEnvio | null;
   /** Nome do arquivo de onde veio (lote com vários arquivos). */
   arquivo?: string;
+  /** Mercado Livre: envio é o envio desenhado e lista é a DANFE desenhada (para as abas de conferência). */
+  ml?: PedidoMlSite | null;
 }
 
 export interface Configuracao {
@@ -50,6 +64,30 @@ export function criarPedidos(imagens: Gray[]): Pedido[] {
   return r;
 }
 
+/** Pedidos do TXT do Mercado Livre, já ligados às vendas do Controle.pdf (se aberto junto). Desenhar o envio e a DANFE
+ * fica para o processamento (é a parte lenta), como o OCR das outras lojas. */
+export function criarPedidosMl(texto: string, vendas: mercadolivre.VendaMl[] | null, pdf = ''): Pedido[] {
+  return mercadolivre.lerArquivo(texto).map((pedido, i) => ({
+    numero: i + 1, envio: new Gray(1, 1), lista: new Gray(1, 1), selecionado: true, sku: '', top: 225, resultado: null,
+    erro: 'Aguardando desenho', controle: null, identidade: null, situacao: 'Verificando…', loja: 'mercadolivre', codigos: null,
+    ml: { pedido, pecas: null, venda: vendas ? mercadolivre.casar(pedido.dados, vendas) : null, pdf: vendas ? pdf : '' },
+  }));
+}
+
+/** Controle.pdf aberto depois do TXT: liga as vendas aos pedidos do Mercado Livre que ainda estavam sem venda (esses
+ * voltam a ser processados, agora com o SKU do PDF). Devolve a lista nova e quantos pedidos foram ligados. */
+export function ligarControle(pedidos: Pedido[], vendas: mercadolivre.VendaMl[], pdf: string): { pedidos: Pedido[]; ligados: number } {
+  let ligados = 0;
+  const novos = pedidos.map((p) => {
+    if (lojaDe(p) !== 'mercadolivre' || !p.ml || p.ml.venda) return p;
+    const venda = mercadolivre.casar(p.ml.pedido.dados, vendas);
+    if (!venda) return { ...p, ml: { ...p.ml, pdf } };
+    ligados++;
+    return { ...p, ml: { ...p.ml, venda, pdf }, controle: null, sku: '', resultado: null, erro: 'Aguardando desenho' };
+  });
+  return { pedidos: novos, ligados };
+}
+
 /** Só a montagem (sem OCR): usada ao corrigir SKU, recorte ou resumo e ao reprocessar. */
 export function montar(p: Pedido, cfg: Configuracao): Pick<Pedido, 'resultado' | 'erro' | 'controle'> {
   const controle = p.controle ? { ...p.controle, resumo: aplicarSku(p.controle.resumo, p.sku) } : null;
@@ -57,7 +95,13 @@ export function montar(p: Pedido, cfg: Configuracao): Pick<Pedido, 'resultado' |
     if (!p.sku.trim()) throw new Error('Informe o SKU antes de gerar a etiqueta.');
     const loja = lojaDe(p);
     let resultado: Gray;
-    if (loja === 'tiktok') {
+    if (loja === 'mercadolivre') {
+      // Mercado Livre: layout único no rolo 10x15 (a orientação escolhida não muda nada), como no desktop.
+      if (!p.ml?.pecas) throw new Error('A etiqueta do Mercado Livre ainda não foi desenhada. Clique em Reprocessar.');
+      const c = mercadolivre.compor(p.ml.pecas, controle?.resumo ?? '', p.sku);
+      resultado = c.imagem;
+      if (controle) controle.listaExtra = c.listaExtra;
+    } else if (loja === 'tiktok') {
       // TikTok: girado (padrão, como a Shopee), vertical (envio inteiro + faixa) ou horizontal (folha maior).
       const c = tiktok.compor(p.envio, p.lista, controle?.resumo ?? '', p.sku, cfg.orientacao, p.codigos ?? null,
         (resumo, sku) => travarTiktok(p.lista, resumo, sku));
@@ -69,10 +113,11 @@ export function montar(p: Pedido, cfg: Configuracao): Pick<Pedido, 'resultado' |
       });
     }
     if (controle) {
-      // Campos que a trava tirou do reforço: viram a pendência "reforço travado" (como no desktop).
-      controle.travados = travados(p.lista, controle.resumo, p.sku, loja);
+      // Campos que a trava tirou do reforço: viram a pendência "reforço travado" (como no desktop). Mercado Livre: ZPL e
+      // PDF são texto exato, não há leitura de imagem a travar.
+      if (loja !== 'mercadolivre') controle.travados = travados(p.lista, controle.resumo, p.sku, loja);
       controle.loja = loja;
-      controle.girada = cfg.orientacao === 'horizontal-rolo';
+      controle.girada = loja === 'mercadolivre' || cfg.orientacao === 'horizontal-rolo';
     }
     return { resultado, erro: '', controle };
   } catch (e) {
@@ -84,6 +129,7 @@ export function montar(p: Pedido, cfg: Configuracao): Pick<Pedido, 'resultado' |
  * letras com peso de confirmação, e a trava passa a aceitar esses valores. Aprender é um extra: nunca atrapalha. */
 export function aprenderConferencia(p: Pedido) {
   try {
+    if (lojaDe(p) === 'mercadolivre') return; // ZPL e PDF são texto exato: não há letras a aprender
     const resumo = p.controle ? aplicarSku(p.controle.resumo, p.sku) : '';
     if (lojaDe(p) === 'tiktok') {
       letras.padrao().aprenderCorrecoes(
@@ -129,8 +175,35 @@ async function processarTiktok(p: Pedido, cfg: Configuracao, mudancas: Partial<P
   return { ...mudancas, codigos, sku, ...montar({ ...p, sku, controle, codigos }, cfg) };
 }
 
+/** Mercado Livre: desenha o envio e a DANFE (uma vez) e monta com os dados exatos do ZPL e do Controle.pdf — sem OCR. */
+async function processarMl(p: Pedido, cfg: Configuracao): Promise<Partial<Pedido>> {
+  let ml = p.ml!;
+  let { envio, lista } = p;
+  if (!ml.pecas) {
+    const pecas = await mercadolivre.prepararPecas(ml.pedido);
+    ml = { ...ml, pecas };
+    envio = pecas.envio;
+    lista = pecas.danfe ?? new Gray(pecas.envio.w, pecas.envio.h);
+  }
+  const mudancas: Partial<Pedido> = { ml, envio, lista };
+  // O número do envio vem do próprio ZPL (sem ler o código de barras), como no desktop.
+  if (!p.identidade) mudancas.identidade = await identificarMl(envio, ml.pedido.dados.rastreio);
+  let { controle, sku } = p;
+  if (!controle) {
+    const dados = ml.pedido.dados;
+    const [resumo, skuPdf] = ml.venda ? mercadolivre.resumoDaVenda(ml.venda) : ['', ''];
+    const aviso = ml.venda ? '' : `Venda não encontrada no PDF de controle ${ml.pdf}`.trim() + '. Digite o SKU e o resumo do pedido.';
+    controle = { pedido: dados.pack || dados.venda || dados.envio, destinatario: dados.destinatario, resumo, aviso, loja: 'mercadolivre' };
+    sku = sku || skuPdf;
+  }
+  if (!sku)
+    return { ...mudancas, sku: '', resultado: null, controle, erro: 'SKU não encontrado no PDF de controle. Digite o SKU no campo SKU e clique em Atualizar prévia.' };
+  return { ...mudancas, sku, ...montar({ ...p, ...mudancas, sku, controle }, cfg) };
+}
+
 /** Leitura completa de um pedido (OCR + códigos) e montagem. */
 export async function processar(p: Pedido, cfg: Configuracao): Promise<Partial<Pedido>> {
+  if (lojaDe(p) === 'mercadolivre') return processarMl(p, cfg);
   const mudancas: Partial<Pedido> = {};
   if (!p.identidade) {
     try {
@@ -161,12 +234,13 @@ export async function processar(p: Pedido, cfg: Configuracao): Promise<Partial<P
   return { ...mudancas, sku, ...montar({ ...p, sku, controle }, cfg) };
 }
 
-/** Páginas impressas do pedido: a etiqueta e, na TikTok com produtos que não couberam, a(s) lista(s) extra(s) — com a
- * mesma trava da etiqueta quando há a Packing List (do lote); do histórico, só os dados de controle. */
+/** Páginas impressas do pedido: a etiqueta e, na TikTok e no Mercado Livre com produtos que não couberam, a(s) lista(s)
+ * extra(s) — na TikTok, com a mesma trava da etiqueta quando há a Packing List (do lote); do histórico, só os dados de
+ * controle. Mercado Livre: dados exatos, sem trava. */
 export function paginasExtras(controle: Controle | null, sku: string, lista: Gray | null): Gray[] {
-  if (!controle || controle.loja !== 'tiktok') return [];
+  if (!controle || (controle.loja !== 'tiktok' && controle.loja !== 'mercadolivre')) return [];
   const extra = controle.listaExtra ?? (controle.resumo || '').split(/\r?\n/).filter((l) => l.trim()).length > 1;
   if (!extra) return [];
-  const t = lista ? travarTiktok(lista, controle.resumo, sku) : { resumo: controle.resumo, sku };
+  const t = lista && controle.loja === 'tiktok' ? travarTiktok(lista, controle.resumo, sku) : { resumo: controle.resumo, sku };
   return tiktok.paginasExtras(t.resumo, t.sku, controle.pedido);
 }

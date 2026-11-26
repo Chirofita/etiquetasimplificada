@@ -332,7 +332,7 @@ function textoBranco(im: Gray, texto: string, x: number, y: number, tamanho: num
   for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) if (p.d[j * w + i] < 128) im.set(Math.round(x) + i, Math.round(y) + j, 255);
 }
 
-const unidadesDe = (linhas: ReturnType<typeof linhasReforco>) => {
+export const unidadesDe = (linhas: ReturnType<typeof linhasReforco>) => {
   const total = linhas.some(([, q]) => q === '?') ? null : linhas.reduce((a, [, q]) => a + parseInt(q, 10), 0);
   return total === null ? 'UNIDADES A CONFERIR' : `${total} UNIDADE` + (total !== 1 ? 'S' : '');
 };
