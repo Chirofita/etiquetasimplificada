@@ -35,6 +35,37 @@ interface Exportavel {
   extras: Gray[];
 }
 const NOMES_LOJA = { shopee: 'Shopee', tiktok: 'TikTok Shop' } as const;
+const LIMITE_PEDIDOS = 300; // vários arquivos juntos (cada arquivo: até 100), como no desktop
+
+// Tela inicial (como a do desktop): cartão central com as abas das lojas, a área de arquivos e os Ajustes recolhidos.
+type LojaAba = 'shopee' | 'mercado-livre' | 'tiktok';
+const LOJAS: { id: LojaAba; nome: string; logo: string; logoClaro?: string; emBreve?: boolean }[] = [
+  { id: 'shopee', nome: 'Shopee', logo: '/icones/shopee_aba.png' },
+  { id: 'mercado-livre', nome: 'Mercado Livre', logo: '/icones/mercadolivre_aba.png', emBreve: true },
+  { id: 'tiktok', nome: 'TikTok Shop', logo: '/icones/tiktok_aba.png', logoClaro: '/icones/tiktok_aba_claro.png' },
+];
+const DICAS: Record<LojaAba | 'misto', [string, string]> = {
+  shopee: ['Abra o TXT ou ZPL da Shopee', 'Use "Etiqueta de Envio e Lista de Empacotamento" para sair com SKU.'],
+  'mercado-livre': ['Mercado Livre: em breve no site', 'Por enquanto, use o programa de desktop para as etiquetas do Mercado Livre.'],
+  tiktok: ['Abra o TXT do TikTok Shop', 'Use "Shipping label + Packing slip" do Seller Center.'],
+  misto: ['Abra o TXT ou ZPL dos pedidos', 'Shopee e TikTok Shop — inclusive juntos.'],
+};
+
+/** Opções em pílulas (como os Ajustes do desktop). */
+function Pilulas<T extends string | number | boolean>({ opcoes, valor, mudar, desabilitado }: {
+  opcoes: [T, string][]; valor: T; mudar: (v: T) => void; desabilitado?: boolean;
+}) {
+  return (
+    <div className="flex flex-wrap gap-1.5">
+      {opcoes.map(([v, texto]) => (
+        <button key={String(v)} type="button" disabled={desabilitado} aria-pressed={valor === v} onClick={() => mudar(v)}
+          className={`rounded-full border px-3 py-1 text-sm transition disabled:cursor-not-allowed disabled:opacity-50 ${valor === v ? 'border-marca-rosa bg-action font-semibold text-action-foreground' : 'border-marca-borda text-marca-suave hover:text-marca-texto'}`}>
+          {texto}
+        </button>
+      ))}
+    </div>
+  );
+}
 
 export default function EtiquetaSimplificada() {
   const [pedidos, setPedidos] = useState<Pedido[]>([]);
@@ -57,6 +88,8 @@ export default function EtiquetaSimplificada() {
   const [semNumero, setSemNumero] = useState(0);
   const [letrasTotal, setLetrasTotal] = useState(0);
   const entradaLetras = useRef<HTMLInputElement>(null);
+  const [lojaEscolhida, setLojaEscolhida] = useState<LojaAba>('shopee'); // aba clicada (vale enquanto não há lote)
+  const [ajustesAbertos, setAjustesAbertos] = useState(false); // fechados por padrão, como no desktop
   useEffect(() => {
     try {
       setTema(localStorage.getItem('tema') === 'claro' ? 'claro' : 'escuro');
@@ -190,24 +223,33 @@ export default function EtiquetaSimplificada() {
     setOcupado(false);
   }
 
-  async function abrir(f: File) {
-    if (ocupado) return;
+  /** Abre um ou vários arquivos (Shopee e TikTok Shop podem vir juntos no mesmo lote), como no desktop. Arquivo
+   * recusado não impede os outros: a recusa é avisada. Os pedidos são numerados em sequência no lote. */
+  async function abrir(arquivos: File[]) {
+    if (ocupado || !arquivos.length) return;
     setAviso(null);
-    try {
-      if (f.size > 25 * 1024 * 1024) throw new Error('Limite de 25 MB por arquivo.');
-      if (/\.(pdf|rar|zip)$/i.test(f.name)) throw new Error('PDF, RAR e ZIP não são aceitos. Abra o TXT/ZPL original da Shopee ou da TikTok Shop.');
-      const imagens = await lerZpl(await f.text(), true);
-      const lista = criarPedidos(imagens);
-      setPedidos(lista);
-      setFiltro(''); setSalvos(new Set()); setSemNumero(0);
-      ref.current = lista;
-      setIndice(0);
-      setArquivo(f.name);
-      setAba('lote');
-      processarLote(lista, cfg);
-    } catch (e) {
-      setAviso({ tipo: 'erro', texto: `Arquivo não suportado: ${(e as Error).message}` });
+    const lista: Pedido[] = [], recusados: string[] = [];
+    for (const f of arquivos) {
+      try {
+        if (f.size > 25 * 1024 * 1024) throw new Error('limite de 25 MB por arquivo.');
+        if (/\.(pdf|rar|zip)$/i.test(f.name)) throw new Error('PDF, RAR e ZIP não são aceitos; abra o TXT/ZPL original da Shopee ou da TikTok Shop.');
+        for (const p of criarPedidos(await lerZpl(await f.text(), true))) lista.push({ ...p, numero: lista.length + 1, arquivo: f.name });
+      } catch (e) {
+        recusados.push(`${f.name}: ${(e as Error).message}`);
+      }
     }
+    if (!lista.length) return setAviso({ tipo: 'erro', texto: `Arquivo não suportado:\n${recusados.join('\n')}` });
+    if (lista.length > LIMITE_PEDIDOS) return setAviso({ tipo: 'erro', texto: `${lista.length} pedidos: o limite é ${LIMITE_PEDIDOS} por vez. Abra menos arquivos.` });
+    if (recusados.length) setAviso({ tipo: 'erro', texto: `Alguns arquivos não foram abertos (os demais foram abertos normalmente):\n${recusados.join('\n')}` });
+    setPedidos(lista);
+    setFiltro(''); setSalvos(new Set()); setSemNumero(0);
+    ref.current = lista;
+    setIndice(0);
+    const agora = new Date(), p2 = (n: number) => String(n).padStart(2, '0');
+    setArquivo(arquivos.length - recusados.length === 1 ? lista[0].arquivo ?? arquivos[0].name
+      : `lote-${arquivos.length - recusados.length}-arquivos-${agora.getFullYear()}${p2(agora.getMonth() + 1)}${p2(agora.getDate())}-${p2(agora.getHours())}${p2(agora.getMinutes())}.txt`);
+    setAba('lote');
+    processarLote(lista, cfg);
   }
 
   function invalidarTudo(texto: string) {
@@ -388,53 +430,147 @@ export default function EtiquetaSimplificada() {
   const status = pedidos.length
     ? `${pedidos.length} pedidos (${ORIENTACOES[orientacao]}) • ${selecionados.length} selecionados • ${prontos.length} prontos. ` +
       (ocupado ? 'Lendo SKUs / gerando, aguarde…' : podeExportar ? 'Salve os selecionados em TXT ou PDF.' : 'Selecione pedidos prontos para salvar.')
-    : 'Abra o arquivo original (TXT/ZPL) da Shopee ou da TikTok Shop. Até 100 pedidos por lote.';
+    : `Abra o arquivo original (TXT/ZPL) da Shopee ou da TikTok Shop. Um ou vários arquivos, até ${LIMITE_PEDIDOS} pedidos.`;
+
+  // Cor de destaque: a da loja do lote (lote misto: neutro); sem lote, a da aba escolhida.
+  const lojaDestaque = pedidos.length ? (lojaDoLote ?? 'nenhuma') : lojaEscolhida;
+  const contagemLoja = (id: LojaAba) => pedidos.filter((p) => (id === 'tiktok' ? lojaDe(p) === 'tiktok' : id === 'shopee' ? lojaDe(p) === 'shopee' : false)).length;
+  const [tituloArea, dicaArea] = DICAS[pedidos.length ? (lojaDoLote ?? 'misto') : lojaEscolhida];
+  const resumoAjustes = [
+    orientacao === 'horizontal-rolo' ? 'Girado 10×15' : orientacao === 'vertical' ? 'Vertical' : 'Horizontal', `${dpi} DPI`,
+    gerarResumo ? 'com resumo' : 'sem resumo', numerar ? 'numeradas' : 'sem número', agrupada ? 'agrupada por SKU e tamanho' : 'ordem do arquivo',
+  ].join(' · ');
 
   return (
     <div
-      data-tema={tema} data-loja={arquivo && lojaDoLote ? lojaDoLote : 'nenhuma'} className="etiqueta-app flex min-h-screen flex-col bg-marca-fundo text-marca-texto"
+      data-tema={tema} data-loja={lojaDestaque} className="etiqueta-app flex min-h-screen flex-col bg-marca-fundo text-marca-texto"
       onDragOver={(e) => { e.preventDefault(); setArrastando(true); }}
       onDragLeave={() => setArrastando(false)}
-      onDrop={(e) => { e.preventDefault(); setArrastando(false); const f = e.dataTransfer.files[0]; if (f) abrir(f); }}
+      onDrop={(e) => { e.preventDefault(); setArrastando(false); abrir([...e.dataTransfer.files]); }}
     >
-      <header className="border-b-4 border-marca-rosa bg-surface px-6 py-4 text-marca-texto">
+      <header className="border-b-2 border-marca-rosa bg-surface px-4 py-3 text-marca-texto sm:px-6">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3">
-          <div>
-            <h1 className="text-2xl font-bold">Etiqueta <span className="text-marca-rosa">Simplificada</span></h1>
-            <p className="text-sm text-marca-suave">Uma etiqueta por pedido • envio + lista (Shopee e TikTok Shop) em uma folha • processamento no seu navegador</p>
-          </div>
+          <h1 className="text-xl font-bold">Etiqueta Simplificada</h1>
           <div className="flex flex-wrap gap-2">
-            <button className="botao-topo" onClick={() => setModal('historico')}>Histórico</button>
-            <button className="botao-topo" onClick={() => setModal('printnode')}>PrintNode…</button>
             <div className="flex gap-1" role="group" aria-label="Tema">
               <Button variant="outline" className="botao-topo" aria-pressed={tema === 'escuro'} onClick={() => mudarTema('escuro')}><Moon />Escuro</Button>
               <Button variant="outline" className="botao-topo" aria-pressed={tema === 'claro'} onClick={() => mudarTema('claro')}><Sun />Claro</Button>
             </div>
+            <button className="botao-topo" onClick={() => setModal('historico')}>Histórico</button>
+            <button className="botao-topo" onClick={() => setModal('printnode')}>PrintNode…</button>
           </div>
         </div>
       </header>
 
-      <main className="mx-auto w-full max-w-7xl flex-1 space-y-4 px-6 py-5">
-        <div className="flex flex-wrap items-center gap-2">
-          <input ref={entrada} type="file" accept=".txt,.zpl,text/plain" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) abrir(f); e.target.value = ''; }} />
-          <button className="botao-principal" disabled={ocupado} onClick={() => entrada.current?.click()}>1. Abrir TXT / ZPL</button>
-          <button className="botao-principal mr-4" disabled={!podeExportar} onClick={() => salvarSelecao('txt')}>2. Salvar lote TXT</button>
-          <button className="botao" disabled={!podeExportar} onClick={() => salvarSelecao('pdf')}>Salvar lote PDF</button>
-          <button className="botao" disabled={!podeExportar || enviando} onClick={() => salvarSelecao('printnode')}>{enviando ? 'Enviando…' : 'Imprimir via PrintNode'}</button>
-          <button className="botao" disabled={ocupado || !atual || !pronto(atual)} onClick={() => exportar(exportaveis([atual]), 'png')}>PNG</button>
-          {!!pedidos.length && <Button variant="outline" className="botao" disabled={ocupado || enviando} onClick={fecharLote}><X />Fechar lote</Button>}
-          {arquivo && <span className="ml-auto truncate text-sm text-marca-suave">Arquivo: <b>{arquivo}</b></span>}
-        </div>
+      <main className="mx-auto w-full max-w-7xl flex-1 space-y-4 px-4 py-5 sm:px-6">
+        <input ref={entrada} type="file" multiple accept=".txt,.zpl,text/plain" className="hidden" onChange={(e) => { abrir([...(e.target.files ?? [])]); e.target.value = ''; }} />
+
+        {/* ================= Cartão central ================= */}
+        <section className="mx-auto w-full max-w-[860px] overflow-hidden rounded-xl border border-marca-borda bg-surface">
+          {/* Abas das lojas (logo em cima, nome embaixo) */}
+          <div className="grid grid-cols-3 gap-2 p-2" role="tablist" aria-label="Loja">
+            {LOJAS.map((l) => {
+              const n = contagemLoja(l.id);
+              const ativa = pedidos.length ? n > 0 : lojaEscolhida === l.id;
+              return (
+                <button key={l.id} role="tab" aria-selected={ativa} disabled={!!pedidos.length && !n}
+                  onClick={() => !pedidos.length && setLojaEscolhida(l.id)}
+                  className={`flex flex-col items-center gap-1 rounded-lg px-2 py-2 transition ${ativa ? 'bg-marca-fundo text-marca-texto' : 'text-marca-suave hover:text-marca-texto'} disabled:cursor-default`}>
+                  <img src={tema === 'claro' && l.logoClaro ? l.logoClaro : l.logo} alt="" className="h-[26px] w-auto" />
+                  <span className="text-sm font-bold">{l.nome}</span>
+                  <span className="min-h-4 text-xs text-marca-roxo">{pedidos.length ? (n ? `${n} pedido${n !== 1 ? 's' : ''}` : '') : l.emBreve ? 'em breve' : ''}</span>
+                </button>
+              );
+            })}
+          </div>
+          <div className="h-px bg-marca-borda" />
+
+          {!pedidos.length ? (
+            // Área de abrir arquivo: borda tracejada, tudo centralizado
+            <div className="p-4">
+              <div className={`flex flex-col items-center justify-center rounded-lg border-2 border-dashed px-4 py-10 text-center transition ${arrastando ? 'border-marca-rosa bg-marca-fundo' : 'border-marca-borda'}`}>
+                <p className="text-lg font-bold">{tituloArea}</p>
+                <p className="mb-5 mt-1 text-sm text-marca-suave">{dicaArea}</p>
+                <button className="botao-principal px-6 py-3 text-base" disabled={ocupado || lojaEscolhida === 'mercado-livre'} onClick={() => entrada.current?.click()}>⤒  Escolher arquivos</button>
+                <p className="mt-4 text-xs text-marca-suave">Um ou vários arquivos de uma vez (pode arrastar aqui) • até {LIMITE_PEDIDOS} pedidos</p>
+                <p className="mt-1 text-xs text-marca-suave">O arquivo é lido no seu navegador; nada é enviado para servidores (exceto se você usar o PrintNode).</p>
+              </div>
+            </div>
+          ) : (
+            // Com lote aberto, a área vira uma linha: outros arquivos + saída
+            <div className="space-y-2 p-4">
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                <button className="botao" disabled={ocupado} onClick={() => entrada.current?.click()}>⤒  Outros arquivos</button>
+                <span className="mx-1 hidden h-6 w-px bg-marca-borda sm:block" />
+                <button className="botao-principal" disabled={!podeExportar} onClick={() => salvarSelecao('txt')}>Salvar TXT</button>
+                <button className="botao" disabled={!podeExportar} onClick={() => salvarSelecao('pdf')}>PDF</button>
+                <button className="botao" disabled={!podeExportar || enviando} onClick={() => salvarSelecao('printnode')}>{enviando ? 'Enviando…' : 'PrintNode'}</button>
+                <button className="botao" disabled={ocupado || !atual || !pronto(atual)} onClick={() => exportar(exportaveis([atual]), 'png')}>PNG</button>
+                <button className="botao" disabled={ocupado || !pedidos.length} onClick={reprocessar}>Reprocessar</button>
+                <Button variant="outline" className="botao" disabled={ocupado || enviando} onClick={fecharLote}><X />Fechar lote</Button>
+              </div>
+              <p className="truncate text-center text-xs text-marca-suave">{arquivo} • {pedidos.length} pedido{pedidos.length !== 1 ? 's' : ''}</p>
+            </div>
+          )}
+
+          {/* Ajustes: linha clicável com o resumo; abre a etiqueta de exemplo e as opções */}
+          <div className="h-px bg-marca-borda" />
+          <button type="button" aria-expanded={ajustesAbertos} onClick={() => setAjustesAbertos((v) => !v)}
+            className="flex w-full items-center gap-3 px-4 py-3 text-left text-sm">
+            <span className="font-bold">☰  Ajustes</span>
+            <span className="flex-1 truncate text-marca-suave">{resumoAjustes}</span>
+            <span className="text-marca-suave">{ajustesAbertos ? '▴' : '▾'}</span>
+          </button>
+          {ajustesAbertos && (
+            <div className="grid gap-4 px-4 pb-4 sm:grid-cols-[auto_1fr]">
+              <figure className="hidden sm:block">
+                <img src="/icones/exemplo_etiqueta_mini.png" alt="Exemplo de etiqueta simplificada" className="w-[210px] rounded border border-marca-borda bg-white" />
+                <figcaption className="mt-1 text-xs text-marca-suave">Sai assim (exemplo, dados inventados)</figcaption>
+              </figure>
+              <div className="grid grid-cols-[auto_1fr] items-center gap-x-4 gap-y-2.5 text-sm">
+                <span>Orientação</span>
+                <Pilulas<Orientacao> opcoes={[['horizontal-rolo', 'Girado 10×15'], ['horizontal', 'Horizontal'], ['vertical', 'Vertical']]} valor={orientacao} mudar={mudarOrientacao} desabilitado={ocupado} />
+                <span>Altura</span>
+                <span className="flex items-center gap-2">
+                  <input type="number" className="campo w-24" min={orientacao === 'vertical' ? 1200 : 1248} max={2400} value={altura} disabled={ocupado || orientacao === 'horizontal-rolo'}
+                    onChange={(e) => { setAltura(Number(e.target.value)); if (pedidos.length) invalidarTudo('Configuração alterada. Clique em Atualizar prévia ou Reprocessar lote.'); }} />
+                  <span className="text-xs text-marca-suave">pontos (só horizontal e vertical)</span>
+                </span>
+                <span>DPI do PDF</span>
+                <Pilulas<203 | 300 | 600> opcoes={[[203, '203'], [300, '300'], [600, '600']]} valor={dpi} mudar={setDpi} />
+                <span>Resumo .txt</span>
+                <Pilulas<boolean> opcoes={[[true, 'Gerar'], [false, 'Não gerar']]} valor={gerarResumo} mudar={setGerarResumo} />
+                <span>Ordem</span>
+                <Pilulas<boolean> opcoes={[[true, 'Agrupada por SKU e tamanho'], [false, 'Do arquivo']]} valor={agrupada} mudar={setAgrupada} />
+                <span>Numerar</span>
+                <Pilulas<boolean> opcoes={[[true, '1/100 no canto'], [false, 'Não numerar']]} valor={numerar} mudar={mudarNumeracao} />
+                <span>Letras</span>
+                <span className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs text-marca-suave">{letrasTotal} desenho(s) aprendidos neste navegador</span>
+                  <input ref={entradaLetras} type="file" accept=".json,application/json" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) importarLetras(f); e.target.value = ''; }} />
+                  <button className="botao px-2 py-1 text-xs" disabled={ocupado} onClick={() => entradaLetras.current?.click()}>Importar letras.json</button>
+                  <button className="botao px-2 py-1 text-xs" onClick={() => baixar(JSON.stringify(letras.padrao().paraJson()), 'letras.json')}>Baixar</button>
+                </span>
+              </div>
+              {orientacao === 'horizontal-rolo' && (
+                <p className="text-xs text-marca-suave sm:col-span-2">Girado: etiqueta reduzida a 2/3 para térmica de 4" com rolo 10×15. Rastreio e QR codes legíveis; o código de barras da NF-e (44 dígitos) não foi lido nos testes — os números continuam impressos. Gire o rolo 90° para a esquerda para ler.</p>
+              )}
+              {orientacao === 'horizontal' && (
+                <p className="text-xs text-error sm:col-span-2">Atenção: 1728 pontos de largura não cabem em térmica de 4" (sai só metade do envio). Use impressora comum (PDF em A4, 100%) ou o modo girado.</p>
+              )}
+            </div>
+          )}
+        </section>
 
         {aviso && (
-          <div className={`flex items-start justify-between gap-4 rounded border px-4 py-3 text-sm ${aviso.tipo === 'erro' ? 'border-error bg-error-surface text-error' : 'border-marca-borda bg-marca-lilas text-marca-escuro'}`}>
+          <div className={`mx-auto flex w-full max-w-[860px] items-start justify-between gap-4 rounded border px-4 py-3 text-sm ${aviso.tipo === 'erro' ? 'border-error bg-error-surface text-error' : 'border-marca-borda bg-marca-lilas text-marca-escuro'}`}>
             <span className="whitespace-pre-line">{aviso.texto}</span>
             <button onClick={() => setAviso(null)} aria-label="Fechar aviso">×</button>
           </div>
         )}
 
         {ocupado && (
-          <div className="rounded border border-marca-borda bg-surface px-4 py-3">
+          <div className="mx-auto w-full max-w-[860px] rounded border border-marca-borda bg-surface px-4 py-3">
             <div className="mb-2 text-sm text-marca-roxo">{progresso.etapa}</div>
             <div className="h-2 overflow-hidden rounded bg-marca-lilas">
               <div className="h-full bg-marca-roxo transition-all" style={{ width: `${progresso.total ? (progresso.feito / progresso.total) * 100 : 0}%` }} />
@@ -442,59 +578,7 @@ export default function EtiquetaSimplificada() {
           </div>
         )}
 
-        <section className="cartao">
-          <h2 className="cartao-titulo">Ajustes <span className="ml-2 font-normal normal-case text-marca-suave">{orientacao === 'horizontal-rolo' ? 'Girado 10×15' : orientacao === 'vertical' ? 'Vertical' : 'Horizontal'} • {dpi} DPI • {gerarResumo ? 'com resumo' : 'sem resumo'} • {numerar ? 'numeradas' : 'sem numeração'} • {agrupada ? 'agrupada por SKU e tamanho' : 'ordem do arquivo'}</span></h2>
-          <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
-            <span className="text-sm font-semibold">Orientação</span>
-            {(Object.keys(ORIENTACOES) as Orientacao[]).map((o) => (
-              <label key={o} className="flex items-center gap-2 text-sm">
-                <input type="radio" name="orientacao" disabled={ocupado} checked={orientacao === o} onChange={() => mudarOrientacao(o)} className="accent-marca-roxo" />
-                {ORIENTACOES[o]}{o === 'horizontal-rolo' ? ' • padrão' : ''}
-              </label>
-            ))}
-            <button className="botao ml-auto" disabled={ocupado || !pedidos.length} onClick={reprocessar}>Reprocessar lote</button>
-          </div>
-          <div className="mt-3 flex flex-wrap items-center gap-x-6 gap-y-3 text-sm">
-            <label className="flex items-center gap-2">
-              <span className="font-semibold">Altura</span>
-              <input type="number" className="campo w-24" min={orientacao === 'vertical' ? 1200 : 1248} max={2400} value={altura} disabled={ocupado || orientacao === 'horizontal-rolo'}
-                onChange={(e) => { setAltura(Number(e.target.value)); if (pedidos.length) invalidarTudo('Configuração alterada. Clique em Atualizar prévia ou Reprocessar lote.'); }} />
-              <span className="text-marca-suave">pontos (padrão 1248; vertical 1280)</span>
-            </label>
-            <label className="flex items-center gap-2">
-              <span className="font-semibold">DPI do PDF</span>
-              <select className="campo" value={dpi} onChange={(e) => setDpi(Number(e.target.value) as 203 | 300 | 600)}>
-                <option value={203}>203</option><option value={300}>300</option><option value={600}>600</option>
-              </select>
-              <span className="text-marca-suave">(o da impressora)</span>
-            </label>
-            <label className="flex items-center gap-2">
-              <input type="checkbox" className="accent-marca-roxo" checked={gerarResumo} onChange={(e) => setGerarResumo(e.target.checked)} />
-              Gerar resumo (.txt) ao salvar
-            </label>
-            <label className="flex items-center gap-2"><input type="checkbox" className="accent-marca-roxo" checked={numerar} onChange={(e) => mudarNumeracao(e.target.checked)} />Numerar</label>
-            <label className="flex items-center gap-2" title="Por SKU e tamanho em ordem lógica (PP, P, M, G, GG... / 34, 36, 38...); pedidos com vários produtos no fim">
-              <input type="checkbox" className="accent-marca-roxo" checked={agrupada} onChange={(e) => setAgrupada(e.target.checked)} />
-              Agrupada por produto (SKU e tamanho)
-            </label>
-          </div>
-          <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
-            <span className="font-semibold">Letras aprendidas</span>
-            <span className="text-marca-suave">{letrasTotal} desenho(s) neste navegador • a trava do reforço usa só letras vistas 3 vezes</span>
-            <input ref={entradaLetras} type="file" accept=".json,application/json" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) importarLetras(f); e.target.value = ''; }} />
-            <button className="botao" disabled={ocupado} onClick={() => entradaLetras.current?.click()}>Importar letras.json</button>
-            <button className="botao" onClick={() => baixar(JSON.stringify(letras.padrao().paraJson()), 'letras.json')}>Baixar letras.json</button>
-          </div>
-          {orientacao === 'horizontal-rolo' && (
-            <p className="mt-3 text-sm text-error">
-              Girado: etiqueta reduzida a 2/3 para térmica de 4" com rolo 10×15. Código de rastreio e QR codes legíveis; o código de barras da NF-e (44 dígitos) não foi lido nos testes — os números continuam impressos. Gire o rolo 90° para a esquerda para ler.
-            </p>
-          )}
-          {orientacao === 'horizontal' && (
-            <p className="mt-3 text-sm text-error">Atenção: 1728 pontos de largura não cabem em térmica de 4" (sai só metade do envio). Use impressora comum (PDF em A4, 100%) ou o modo girado.</p>
-          )}
-        </section>
-
+        {/* ================= Pedido aberto (só com lote) ================= */}
         {atual && (
           <section className="cartao">
             <h2 className="cartao-titulo">Pedido aberto</h2>
@@ -521,6 +605,7 @@ export default function EtiquetaSimplificada() {
           </section>
         )}
 
+        {!!pedidos.length && (
         <section className="rounded-lg border border-marca-borda bg-surface">
           <nav className="flex flex-wrap border-b border-marca-borda bg-marca-lilas">
             {ABAS.map(([k, t]) => (
@@ -544,6 +629,7 @@ export default function EtiquetaSimplificada() {
             ) : <p className="text-marca-suave">Abra um arquivo.</p>)}
           </div>
         </section>
+        )}
       </main>
 
       <footer className="border-t border-marca-rosa bg-surface px-6 py-2 text-sm">

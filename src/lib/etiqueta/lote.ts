@@ -28,6 +28,8 @@ export interface Pedido {
   loja?: Loja;
   /** TikTok: rastreio e chave fiscal lidos dos códigos do envio (para redesenhar no girado e conferir o par). */
   codigos?: tiktok.CodigosEnvio | null;
+  /** Nome do arquivo de onde veio (lote com vários arquivos). */
+  arquivo?: string;
 }
 
 export interface Configuracao {
