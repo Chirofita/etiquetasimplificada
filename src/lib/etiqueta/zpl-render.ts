@@ -5,7 +5,7 @@
 // reduzidos de uma imagem): em qualquer escala, as barras têm largura inteira e o conteúdo é exatamente o original.
 //
 // Comandos: ^XA ^XZ ^LH ^FO ^FD ^FS ^FH ^FX ^CI ^MC ^PW ^LL ^A0 (fonte escalável) ^FB ^FR ^GB ^GFA ^BY ^BC ^BQ.
-// Texto: a fonte 0 da Zebra é imitada com Arial Bold (a mesma do desktop no Windows), sem kerning e com a linha de base
+// Texto: a fonte 0 da Zebra (condensada) é imitada com Arial Bold estreitada a 82% (como no desktop), sem kerning, com a linha de base
 // onde o Pillow a põe; fica muito parecido com o desktop, não idêntico (o desenho das letras é do navegador).
 import { Gray, crop, fonte, invert, novoCanvas, paste, rectangle, threshold } from './imagem';
 import { decodificarGfa } from './tiktok';
@@ -248,6 +248,49 @@ function cobertura(linhas: LinhaTexto[], tamanho: number): { im: Gray; x: number
   return { im, x: x0, y: y0 };
 }
 
+// A fonte 0 da Zebra (CG Triumvirate Bold Condensed) é mais estreita que a Arial Bold que a imita: sem estreitar, o
+// texto invadia o campo vizinho (lote real de 26/11: a rota "XGR2_1A" em cima do horário "01:00"). Igual ao desktop.
+export const CONDENSADA = 0.82;
+
+/** Uma linha estreitada na horizontal por `fator`, como _linha_estreita do desktop: desenhada inteira e reduzida só na
+ * largura com o LANCZOS do Pillow (reduzirComoPillow). */
+function linhaEstreita(texto: string, tamanho: number, px: number, py: number, fator: number) {
+  const m = tamanho;
+  const fx = px - Math.floor(px), fy = py - Math.floor(py);
+  const largura = Math.floor(larguraTexto(texto, tamanho)) + 2 * m, altura = 2 * m + Math.floor(tamanho * 1.3);
+  const ctx = novoCanvas(largura, altura).getContext('2d') as Ctx;
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, largura, altura);
+  ctx.fillStyle = '#fff';
+  prepararFonte(ctx, tamanho);
+  ctx.textBaseline = 'alphabetic';
+  let x = m + fx;
+  for (const letra of texto) {
+    ctx.fillText(letra, x, m + fy + Math.ceil((tamanho * 1854) / 2048));
+    x += avanco(letra, tamanho);
+  }
+  const px2 = ctx.getImageData(0, 0, largura, altura).data;
+  const im = new Gray(largura, altura);
+  for (let i = 0; i < largura * altura; i++) im.d[i] = px2[i * 4];
+  return { im: reduzirComoPillow(im, Math.max(1, pyRound(largura * fator)), altura), x: pyRound(px - (m + fx) * fator), y: Math.floor(py) - m };
+}
+
+/** Cobertura de várias linhas estreitadas, juntas numa camada só (o mais claro prevalece, como ImageChops.lighter). */
+function coberturaEstreita(linhas: LinhaTexto[], tamanho: number, fator: number): { im: Gray; x: number; y: number } | null {
+  const partes = linhas.filter((l) => l.texto).map((l) => linhaEstreita(l.texto, tamanho, l.x, l.y, fator));
+  if (!partes.length) return null;
+  const x0 = Math.min(...partes.map((p) => p.x)), y0 = Math.min(...partes.map((p) => p.y));
+  const x1 = Math.max(...partes.map((p) => p.x + p.im.w)), y1 = Math.max(...partes.map((p) => p.y + p.im.h));
+  const im = new Gray(x1 - x0, y1 - y0, undefined, 0);
+  for (const p of partes)
+    for (let j = 0; j < p.im.h; j++)
+      for (let i = 0; i < p.im.w; i++) {
+        const k = (p.y - y0 + j) * im.w + (p.x - x0 + i);
+        im.d[k] = Math.max(im.d[k], p.im.d[j * p.im.w + i]);
+      }
+  return { im, x: x0, y: y0 };
+}
+
 /** Texto preto onde a cobertura passa da metade (paste(0, mask=...) do desktop). */
 function pintar(imagem: Gray, camada: { im: Gray; x: number; y: number }) {
   const { im, x, y } = camada;
@@ -275,12 +318,12 @@ function inverter(imagem: Gray, camada: { im: Gray; x: number; y: number }) {
 }
 
 /** Quebra de linha do ^FB (palavra por palavra; uma palavra maior que o bloco fica sozinha na linha). */
-export function quebrar(texto: string, tamanho: number, largura: number) {
+export function quebrar(texto: string, tamanho: number, largura: number, fator = 1) {
   const linhas: string[] = [];
   let atual = '';
   for (const palavra of texto.split(' ')) {
     const tentativa = (atual + ' ' + palavra).trim();
-    if (larguraTexto(tentativa, tamanho) <= largura || !atual) atual = tentativa;
+    if (larguraTexto(tentativa, tamanho) * fator <= largura || !atual) atual = tentativa;
     else {
       linhas.push(atual);
       atual = palavra;
@@ -334,24 +377,25 @@ export async function desenhar(etiqueta: Comando[], escala = 1, opcoes: { largur
     const texto = textoDoCampo(campo.dados, campo.hex ?? false);
     const tipo = campo.tipo ?? 'texto';
     if (tipo === 'texto') {
-      const [alto] = campo.fonte ?? [30, 30];
+      const [alto, larg] = campo.fonte ?? [30, 30];
+      const fator = CONDENSADA * (alto ? larg / alto : 1); // ^A0N,altura,largura: a largura também estreita
       const tamanho = tamanhoFonte(pyRound(alto * s * 0.95));
       const bloco = campo.bloco;
       let linhas = [texto];
       if (bloco) {
         const [larguraBloco, maxLinhas] = bloco;
-        linhas = quebrar(texto, tamanho, larguraBloco * s).slice(0, Math.max(1, maxLinhas));
+        linhas = quebrar(texto, tamanho, larguraBloco * s, fator).slice(0, Math.max(1, maxLinhas));
       }
       const posicoes = linhas.map((linha, k) => {
         let px = x;
         if (bloco) {
-          const w = larguraTexto(linha, tamanho);
+          const w = larguraTexto(linha, tamanho) * fator;
           if (bloco[3] === 'C') px = x + (bloco[0] * s - w) / 2;
           else if (bloco[3] === 'R') px = x + bloco[0] * s - w;
         }
         return { texto: linha, x: px, y: y + k * (alto + (bloco ? bloco[2] : 0)) * s };
       });
-      const camada = cobertura(posicoes, tamanho);
+      const camada = fator === 1 ? cobertura(posicoes, tamanho) : coberturaEstreita(posicoes, tamanho, fator);
       if (camada) (campo.inverso ? inverter : pintar)(imagem, camada);
     } else if (tipo === 'code128') {
       const [modulo, , alturaPadrao] = campo.barra ?? padraoBarra;
