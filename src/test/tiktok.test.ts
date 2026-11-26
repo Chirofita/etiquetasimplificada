@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { inflateSync } from 'node:zlib';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { Gray } from '@/lib/etiqueta/imagem';
+import { Gray, threshold } from '@/lib/etiqueta/imagem';
 import * as letras from '@/lib/etiqueta/letras';
 import * as tiktok from '@/lib/etiqueta/tiktok';
 import { travarTiktok } from '@/lib/etiqueta/trava';
@@ -61,6 +61,24 @@ describe('par no site: dígitos do Tracking number aprendidos pelo desenho', () 
     expect(porDesenhos).toBe('999882873078915');
     expect(tiktok.conferirParSite(r.rastreio, porDesenhos, [`Tracking number:${r.rastreio}`])[0]).toBe('diferente');
   });
+});
+
+describe('painel TikTok como o da Shopee: mesmo resultado do desktop', () => {
+  const p = g.painel;
+  const ls: Record<string, Gray> = Object.fromEntries(Object.entries(p.listas as Record<string, Img>).map(([k, v]) => [k, imagem(v)]));
+  const diferentes = (a: Gray, b: Gray) => a.d.reduce((n, v, i) => n + (v !== b.d[i] ? 1 : 0), 0);
+  it('recorte do Tracking number idêntico', () => {
+    expect(iguais(tiktok.recorteRastreio(ls['tracking'])!, imagem(p.recorte))).toBe(true);
+  });
+  for (const c of p.ampliadas)
+    it(`tabela ampliada ${c.lista} ${c.largura}×${c.altura}`, () => {
+      const amp = tiktok.tabelaAmpliada(ls[c.lista], c.largura, c.altura);
+      if (!c.esperado) return expect(amp).toBeNull();
+      const esperado = imagem(c.esperado);
+      expect([amp!.w, amp!.h]).toEqual([esperado.w, esperado.h]);
+      // Depois do limiar (como é colada): no máximo 0,5% dos pontos diferentes (arredondamento da interpolação).
+      expect(diferentes(threshold(amp!, 150), threshold(esperado, 150))).toBeLessThanOrEqual(amp!.w * amp!.h * 0.005);
+    });
 });
 
 describe('destinatário sem lixo do recorte', () => {

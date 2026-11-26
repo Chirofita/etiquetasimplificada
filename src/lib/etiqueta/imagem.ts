@@ -113,6 +113,21 @@ export function minMax(im: Gray): [number, number] {
   return [a, b];
 }
 
+/** Maior x com tinta na área, ignorando as linhas horizontais da grade (0 se não houver texto). */
+export function fimDoTexto(area: Gray) {
+  let fim = 0;
+  for (let y = 0; y < area.h; y++) {
+    let ultimo = -1, pretos = 0;
+    for (let x = 0; x < area.w; x++)
+      if (area.d[y * area.w + x] < 128) {
+        pretos++;
+        ultimo = x;
+      }
+    if (pretos && pretos <= area.w * 0.6) fim = Math.max(fim, ultimo);
+  }
+  return fim;
+}
+
 /** Expande com borda (ImageOps.expand). */
 export function expand(im: Gray, borda: number, fill = 255): Gray {
   const out = new Gray(im.w + borda * 2, im.h + borda * 2, undefined, fill);
@@ -257,8 +272,11 @@ export function textLength(texto: string, tamanho: number, negrito = false) {
 /** Escreve texto preto com o canto superior esquerdo em (x, y), mesclando (o mais escuro prevalece). */
 export function drawText(im: Gray, texto: string, x: number, y: number, tamanho: number, negrito = false) {
   if (!texto) return;
+  // Folga em cima: acentos de maiúsculas ("Ê", "Ã") passam do topo do quadro do texto e eram cortados ("CONFERENCIA").
+  // O texto continua no mesmo lugar: desenha `folga` pontos abaixo e cola `folga` pontos acima.
+  const folga = Math.ceil(tamanho * 0.35);
   const largura = Math.ceil(textLength(texto, tamanho, negrito)) + 4;
-  const altura = Math.ceil(tamanho * 1.4) + 4;
+  const altura = Math.ceil(tamanho * 1.4) + 4 + folga;
   const c = fabrica(largura, altura);
   const ctx = c.getContext('2d') as Ctx;
   ctx.fillStyle = '#fff';
@@ -266,9 +284,9 @@ export function drawText(im: Gray, texto: string, x: number, y: number, tamanho:
   ctx.fillStyle = '#000';
   ctx.font = fonte(tamanho, negrito);
   ctx.textBaseline = 'top';
-  ctx.fillText(texto, 0, 0);
+  ctx.fillText(texto, 0, folga);
   const px = ctx.getImageData(0, 0, largura, altura).data;
-  const ox = Math.round(x), oy = Math.round(y);
+  const ox = Math.round(x), oy = Math.round(y) - folga;
   for (let j = 0; j < altura; j++)
     for (let i = 0; i < largura; i++) {
       const v = px[(j * largura + i) * 4];

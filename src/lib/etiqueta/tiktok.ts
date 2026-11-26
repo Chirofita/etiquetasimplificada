@@ -7,7 +7,7 @@
 // Dados lidos da Packing List: Order ID (2 vezes), Product Name, SKU (= variação), Seller SKU e Qty; destinatário no
 // envio. O par envio/lista é conferido pelo rastreio: o envio o traz no código de barras, a lista em "Tracking number".
 import { readBarcodes } from 'zxing-wasm/reader';
-import { Gray, crop, drawText, inkBBox, line, minMax, paste, rectangle, resizeLanczos, rotate270, textLength, threshold, toImageData } from './imagem';
+import { Gray, crop, drawText, fimDoTexto, inkBBox, line, minMax, paste, rectangle, resizeLanczos, rotate270, textLength, threshold, toImageData } from './imagem';
 import { desenhar } from './code128';
 import { criarReforco, linhasReforco } from './reforco';
 import { ampliar, ocr } from './ocr';
@@ -346,6 +346,67 @@ export function tabela(lista: Gray) {
   return crop(lista, 20, Math.max(0, grade[0][0] - 32), 795, Math.min(lista.h, fim));
 }
 
+// ---------------------------------------------------------------- painel como o da Shopee (desktop: tiktok.py)
+export const AMPLIACAO_MAXIMA = 2.0; // como na Shopee: até 2× o original
+export const AMPLIACAO_MINIMA = 0.8; // abaixo disso não compensa: volta para a tabela inteira
+export const FOLGA_COLUNA = 14; // pontos mantidos depois do texto mais longo da coluna
+export const ESCALA_RASTREIO = 1.2; // recorte "Tracking number" (17 pontos de altura no original)
+export const BRANCO_MAXIMO = 10; // pontos de branco mantidos entre linhas de texto na tabela recortada
+
+/** Pixels originais de "Tracking number: <rastreio>" da Packing List (nunca lido por OCR), ou null. Vai impresso no
+ * painel: é o mesmo número do "Pedido:" do envio — a pessoa compara os dois na própria etiqueta. */
+export function recorteRastreio(lista: Gray): Gray | null {
+  const [esq, cima, , baixo] = RECORTE_RASTREIO;
+  const area = crop(lista, esq, cima, COLUNA_QNT[1], baixo);
+  if (letras.linhasDeTexto(area).length !== 1) return null;
+  const caixa = inkBBox(area);
+  if (!caixa) return null;
+  return crop(area, Math.max(0, caixa[0] - 3), Math.max(0, caixa[1] - 3), Math.min(area.w, caixa[2] + 3), Math.min(area.h, caixa[3] + 3));
+}
+
+/** Encurta faixas totalmente brancas para BRANCO_MAXIMO pontos: a linha do produto é alta por causa do "Product Name"
+ * (até 4 linhas), que não entra no recorte — o branco que sobra nas outras colunas só gastaria altura. */
+export function semBrancosLongos(im: Gray): Gray {
+  const linhas: number[] = [];
+  let branco = 0;
+  for (let y = 0; y < im.h; y++) {
+    let vazio = true;
+    for (let x = 0; x < im.w && vazio; x++) if (im.d[y * im.w + x] < 128) vazio = false;
+    branco = vazio ? branco + 1 : 0;
+    if (!vazio || branco <= BRANCO_MAXIMO) linhas.push(y);
+  }
+  const out = new Gray(im.w, linhas.length);
+  linhas.forEach((origem, destino) => out.d.set(im.d.subarray(origem * im.w, (origem + 1) * im.w), destino * im.w));
+  return out;
+}
+
+/** Só as colunas que se conferem — SKU (variação/tamanho) | Seller SKU | Qty — com os pixels originais, ampliadas
+ * (como a declaração ampliada da Shopee). "Product Name" e a linha "Qty Total" ficam de fora; SKU e Seller SKU são
+ * cortadas logo depois do texto mais longo. null se não couber com pelo menos AMPLIACAO_MINIMA. */
+export function tabelaAmpliada(lista: Gray, largura: number, alturaLivre: number): Gray | null {
+  const grade = linhasDaGrade(lista);
+  const produtos = linhasDeProduto(lista);
+  const topo = Math.max(0, grade[0][0] - 32); // inclui o cabeçalho
+  const ultimo = produtos[produtos.length - 1][1];
+  const linhaSob = grade.find((g) => g[0] >= ultimo); // a linha da grade sob o último produto ("Qty Total" fica de fora)
+  const fim = linhaSob ? linhaSob[1] + 1 : ultimo + 2;
+  const pecas: Gray[] = [];
+  for (const [[a, b], cortar] of [[COLUNA_VARIACAO, true], [COLUNA_SKU, true], [COLUNA_QNT, false]] as const) {
+    const corte = cortar ? Math.min(b, a + fimDoTexto(crop(lista, a, topo, b, fim)) + FOLGA_COLUNA) : b;
+    pecas.push(crop(lista, a - 3, topo, corte, fim));
+  }
+  let junta = new Gray(pecas.reduce((s, p) => s + p.w, 0), fim - topo);
+  let x = 0;
+  for (const p of pecas) {
+    paste(junta, p, x, 0);
+    x += p.w;
+  }
+  junta = semBrancosLongos(junta);
+  const r = Math.min(AMPLIACAO_MAXIMA, largura / junta.w, alturaLivre / junta.h);
+  if (r < AMPLIACAO_MINIMA) return null;
+  return resizeLanczos(junta, Math.round(junta.w * r), Math.round(junta.h * r));
+}
+
 export interface Composicao {
   imagem: Gray;
   /** O pedido precisa da etiqueta seguinte com a lista de produtos (não couberam no painel / faixa). */
@@ -378,12 +439,14 @@ export function comporPainel(envio: Gray, lista: Gray, resumo: string, sku: stri
   y += 48;
   line(folha, x0, y, x0 + w, y, 0, 2);
   y += 10;
-  // Tabela original da Packing List (reduzida à largura do painel, se preciso)
-  let tab = tabela(lista);
-  const fator = Math.min(1, w / tab.w);
-  tab = threshold(fator === 1 ? tab : resizeLanczos(tab, Math.floor(tab.w * fator), Math.floor(tab.h * fator)), 150);
-  paste(folha, tab, x0, y);
-  y += tab.h + 10;
+  // "Tracking number" com os pixels da própria Packing List: o mesmo número do "Pedido:" do envio (prova do par).
+  const rec = recorteRastreio(lista);
+  if (rec) {
+    const escala = Math.min(ESCALA_RASTREIO, w / rec.w);
+    const ampliado = threshold(resizeLanczos(rec, Math.round(rec.w * escala), Math.round(rec.h * escala)), 150);
+    paste(folha, ampliado, x0, y);
+    y += ampliado.h + 8;
+  }
   // Códigos redesenhados (só no girado, onde a redução estraga as barras do envio)
   const bloco: [string, Gray, string][] = [];
   if (girado && codigos) {
@@ -391,9 +454,24 @@ export function comporPainel(envio: Gray, lista: Gray, resumo: string, sku: stri
     if (codigos.chave) bloco.push(['CHAVE DE ACESSO', desenhar(codigos.chave, 2, 46), '']);
   }
   const alturaBloco = bloco.reduce((a, [, c, legenda]) => a + 18 + c.h + (legenda ? 26 : 4), 0);
-  // Reforço: todos os produtos, se couberem; senão, resumo + etiqueta seguinte com a lista
   const linhas = (resumo || '').split(/\r?\n/).filter((l) => l.trim());
   const painel = criarReforco((linhas.length ? linhas : [`${sku} | ? | | `]).join('\n'), sku, w);
+  // Tabela: só SKU | Seller SKU | Qty, ampliadas no espaço que sobra (com o reforço inteiro; se não couber, com a faixa
+  // "VER LISTA"); pedido que nem assim cabe volta para a tabela inteira reduzida, como antes.
+  let tab: Gray | null = null;
+  for (const reservado of [painel.h + 6, 84]) {
+    tab = tabelaAmpliada(lista, w, altura - margem - y - 10 - reservado - alturaBloco);
+    if (tab) break;
+  }
+  if (!tab) {
+    tab = tabela(lista);
+    const fator = Math.min(1, w / tab.w);
+    if (fator !== 1) tab = resizeLanczos(tab, Math.floor(tab.w * fator), Math.floor(tab.h * fator));
+  }
+  tab = threshold(tab, 150);
+  paste(folha, tab, x0, y);
+  y += tab.h + 10;
+  // Reforço: todos os produtos, se couberem; senão, resumo + etiqueta seguinte com a lista
   const listaExtra = y + painel.h + alturaBloco > altura - margem;
   if (listaExtra) {
     const resumoLinhas = linhasReforco(resumo);

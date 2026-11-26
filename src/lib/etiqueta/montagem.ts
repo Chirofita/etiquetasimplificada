@@ -1,6 +1,6 @@
 // Montagem da etiqueta simplificada: envio + lista de produtos numa folha (horizontal, girada ou vertical).
 import {
-  Gray, crop, drawText, inkBBox, line, minMax, paste, rectangle, resizeLanczos, rotate270, rowMin, textHeight,
+  Gray, crop, drawText, fimDoTexto, inkBBox, line, minMax, paste, rectangle, resizeLanczos, rotate270, rowMin, textHeight,
   textLength, threshold,
 } from './imagem';
 import * as layout from './layout';
@@ -159,20 +159,7 @@ export const AMPLIACAO_MINIMA = 0.8; // abaixo disso não compensa: volta para a
 export const FOLGA_VARIACAO = 14; // pontos mantidos depois do texto mais longo da coluna Variação
 export const ROTULO_ID_LISTA = 74; // x onde começa a caixa preta "ID Pedido" na lista girada
 
-/** Maior x com tinta na área, ignorando as linhas horizontais da grade (0 se não houver texto). */
-export function fimDoTexto(area: Gray) {
-  let fim = 0;
-  for (let y = 0; y < area.h; y++) {
-    let ultimo = -1, pretos = 0;
-    for (let x = 0; x < area.w; x++)
-      if (area.d[y * area.w + x] < 128) {
-        pretos++;
-        ultimo = x;
-      }
-    if (pretos && pretos <= area.w * 0.6) fim = Math.max(fim, ultimo);
-  }
-  return fim;
-}
+export { fimDoTexto };
 
 /** Só as colunas que se conferem — Variação | Qnt | SKU — com os pixels originais da declaração, ampliadas. A coluna
  * Variação é cortada logo depois do texto mais longo, o que deixa a tabela mais estreita e permite ampliar mais.
