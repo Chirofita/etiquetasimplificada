@@ -4,6 +4,7 @@ import { gerarZpl, lerZpl } from '@/lib/etiqueta/zpl';
 import { ORIENTACOES, type Orientacao } from '@/lib/etiqueta/montagem';
 import { aprenderConferencia, criarPedidos, criarPedidosMl, ligarControle, lojaDe, montar, paginasExtras, processar, type Configuracao, type Loja, type Pedido } from '@/lib/etiqueta/lote';
 import { eArquivoMl, lerControlePdf, type VendaMl } from '@/lib/etiqueta/mercadolivre';
+import { abrirZips } from '@/lib/etiqueta/zip';
 import * as letras from '@/lib/etiqueta/letras';
 import { classificar, registrar, type RegistroEtiqueta, type Situacao } from '@/lib/etiqueta/historico';
 import { destaqueQuantidade } from '@/lib/etiqueta/quantidade';
@@ -47,10 +48,10 @@ const LOJAS: { id: LojaAba; nome: string; logo: string; logoClaro?: string; emBr
 ];
 const ABA_DA_LOJA: Record<Loja, LojaAba> = { shopee: 'shopee', tiktok: 'tiktok', mercadolivre: 'mercado-livre' };
 const DICAS: Record<LojaAba | 'misto', [string, string]> = {
-  shopee: ['Abra o TXT ou ZPL da Shopee', 'Use "Etiqueta de Envio e Lista de Empacotamento" para sair com SKU.'],
-  'mercado-livre': ['Abra o TXT e o Controle.pdf do Mercado Livre', 'Selecione os dois arquivos juntos (ou arraste os dois): o SKU, a quantidade e a variação vêm do PDF.'],
+  shopee: ['Abra o ZIP, TXT ou ZPL da Shopee', 'Use "Etiqueta de Envio e Lista de Empacotamento" para sair com SKU. O ZIP baixado abre direto.'],
+  'mercado-livre': ['Abra o ZIP do Mercado Livre', 'O ZIP baixado já traz o TXT e o Controle.pdf (de onde vêm o SKU, a quantidade e a variação). Também dá para abrir os dois arquivos juntos.'],
   tiktok: ['Abra o TXT do TikTok Shop', 'Use "Shipping label + Packing slip" do Seller Center.'],
-  misto: ['Abra o TXT ou ZPL dos pedidos', 'Shopee, TikTok Shop e Mercado Livre — inclusive juntos.'],
+  misto: ['Abra o ZIP, TXT ou ZPL dos pedidos', 'Shopee, TikTok Shop e Mercado Livre — inclusive juntos, ou vários ZIPs num só.'],
 };
 
 /** Opções em pílulas (como os Ajustes do desktop). */
@@ -231,11 +232,15 @@ export default function EtiquetaSimplificada() {
   /** Abre um ou vários arquivos (Shopee, TikTok Shop e Mercado Livre podem vir juntos no mesmo lote), como no desktop.
    * Arquivo recusado não impede os outros: a recusa é avisada. Os pedidos são numerados em sequência no lote.
    * Mercado Livre: o Controle.pdf (produtos de cada venda) vem junto com o TXT; aberto sozinho depois, liga as vendas
-   * aos pedidos do lote aberto que estavam sem venda. */
-  async function abrir(arquivos: File[]) {
-    if (ocupado || !arquivos.length) return;
+   * aos pedidos do lote aberto que estavam sem venda. ZIP (o baixado da loja, ou vários ZIPs num só) abre direto: os
+   * arquivos de dentro entram como se tivessem sido escolhidos. */
+  async function abrir(escolhidos: File[]) {
+    if (ocupado || !escolhidos.length) return;
     setAviso(null);
-    const lista: Pedido[] = [], recusados: string[] = [];
+    const { arquivos: abertos, recusados, ignorados } = await abrirZips(escolhidos);
+    const origem = new Map(abertos.map((a) => [a.arquivo, a.origem]));
+    const arquivos = abertos.map((a) => a.arquivo);
+    const lista: Pedido[] = [];
     const ehPdf = (f: File) => /\.pdf$/i.test(f.name);
     let vendas: VendaMl[] | null = null;
     const pdfs: string[] = [];
@@ -263,10 +268,10 @@ export default function EtiquetaSimplificada() {
     for (const f of textos) {
       try {
         if (f.size > 25 * 1024 * 1024) throw new Error('limite de 25 MB por arquivo.');
-        if (/\.(rar|zip)$/i.test(f.name)) throw new Error('RAR e ZIP não são aceitos; extraia e abra o TXT/ZPL original (no Mercado Livre, o TXT e o Controle.pdf).');
+        if (/\.rar$/i.test(f.name)) throw new Error('RAR não é aceito; abra o ZIP baixado ou extraia e abra o TXT/ZPL original.');
         const texto = await f.text();
         const novos = eArquivoMl(texto) ? criarPedidosMl(texto, vendas, nomePdf) : criarPedidos(await lerZpl(texto, true));
-        for (const p of novos) lista.push({ ...p, numero: lista.length + 1, arquivo: f.name });
+        for (const p of novos) lista.push({ ...p, numero: lista.length + 1, arquivo: origem.get(f) ?? f.name });
       } catch (e) {
         recusados.push(`${f.name}: ${(e as Error).message}`);
       }
@@ -281,13 +286,16 @@ export default function EtiquetaSimplificada() {
     else if (pedidosMl.some((p) => !p.ml!.venda))
       avisos.push(`Mercado Livre: ${pedidosMl.filter((p) => !p.ml!.venda).length} de ${pedidosMl.length} pedido(s) não estão no Controle.pdf aberto (PDF de outro lote?). Confira antes de imprimir.`);
     if (avisos.length) setAviso({ tipo: 'erro', texto: avisos.join('\n\n') });
+    else if (ignorados) setAviso({ tipo: 'ok', texto: `ZIP aberto. ${ignorados} arquivo(s) de dentro que não são TXT, ZPL ou PDF foram ignorados.` });
     setPedidos(lista);
     setFiltro(''); setSalvos(new Set()); setSemNumero(0);
     ref.current = lista;
     setIndice(0);
+    // Nome-base das exportações: o arquivo escolhido de onde vieram os pedidos (o TXT ou o ZIP), ou "lote-N-arquivos".
+    const origens = [...new Set(lista.map((p) => p.arquivo ?? ''))];
     const agora = new Date(), p2 = (n: number) => String(n).padStart(2, '0');
-    setArquivo(arquivos.length - recusados.length === 1 ? lista[0].arquivo ?? arquivos[0].name
-      : `lote-${arquivos.length - recusados.length}-arquivos-${agora.getFullYear()}${p2(agora.getMonth() + 1)}${p2(agora.getDate())}-${p2(agora.getHours())}${p2(agora.getMinutes())}.txt`);
+    setArquivo(origens.length === 1 ? origens[0]
+      : `lote-${origens.length}-arquivos-${agora.getFullYear()}${p2(agora.getMonth() + 1)}${p2(agora.getDate())}-${p2(agora.getHours())}${p2(agora.getMinutes())}.txt`);
     setAba('lote');
     processarLote(lista, cfg);
   }
@@ -473,7 +481,7 @@ export default function EtiquetaSimplificada() {
   const status = pedidos.length
     ? `${pedidos.length} pedidos (${ORIENTACOES[orientacao]}) • ${selecionados.length} selecionados • ${prontos.length} prontos. ` +
       (ocupado ? 'Lendo SKUs / gerando, aguarde…' : podeExportar ? 'Salve os selecionados em TXT ou PDF.' : 'Selecione pedidos prontos para salvar.')
-    : `Abra o arquivo original (TXT/ZPL) da Shopee, da TikTok Shop ou do Mercado Livre (com o Controle.pdf). Um ou vários arquivos, até ${LIMITE_PEDIDOS} pedidos.`;
+    : `Abra o arquivo original (o ZIP baixado, ou o TXT/ZPL) da Shopee, da TikTok Shop ou do Mercado Livre (com o Controle.pdf). Um ou vários arquivos, até ${LIMITE_PEDIDOS} pedidos.`;
 
   // Cor de destaque: a da loja do lote (lote misto: neutro); sem lote, a da aba escolhida.
   const lojaDestaque = pedidos.length ? (lojaDoLote ? ABA_DA_LOJA[lojaDoLote] : 'nenhuma') : lojaEscolhida;
@@ -506,7 +514,7 @@ export default function EtiquetaSimplificada() {
       </header>
 
       <main className="mx-auto w-full max-w-7xl flex-1 space-y-4 px-4 py-5 sm:px-6">
-        <input ref={entrada} type="file" multiple accept=".txt,.zpl,.pdf,text/plain,application/pdf" className="hidden" onChange={(e) => { abrir([...(e.target.files ?? [])]); e.target.value = ''; }} />
+        <input ref={entrada} type="file" multiple accept=".txt,.zpl,.pdf,.zip,text/plain,application/pdf,application/zip,application/x-zip-compressed" className="hidden" onChange={(e) => { abrir([...(e.target.files ?? [])]); e.target.value = ''; }} />
 
         {/* ================= Cartão central ================= */}
         <section className="mx-auto w-full max-w-[860px] overflow-hidden rounded-xl border border-marca-borda bg-surface">
@@ -535,7 +543,7 @@ export default function EtiquetaSimplificada() {
                 <p className="text-lg font-bold">{tituloArea}</p>
                 <p className="mb-5 mt-1 text-sm text-marca-suave">{dicaArea}</p>
                 <button className="botao-principal px-6 py-3 text-base" disabled={ocupado} onClick={() => entrada.current?.click()}>⤒  Escolher arquivos</button>
-                <p className="mt-4 text-xs text-marca-suave">Um ou vários arquivos de uma vez (pode arrastar aqui) • até {LIMITE_PEDIDOS} pedidos</p>
+                <p className="mt-4 text-xs text-marca-suave">Um ou vários arquivos de uma vez, ZIP também (pode arrastar aqui) • até {LIMITE_PEDIDOS} pedidos</p>
                 <p className="mt-1 text-xs text-marca-suave">O arquivo é lido no seu navegador; nada é enviado para servidores (exceto se você usar o PrintNode).</p>
               </div>
             </div>
@@ -697,8 +705,8 @@ function TabelaLote({ pedidos, ocupado, indice, escolher, alternar, abrirPedido,
   if (!pedidos.length)
     return (
       <button onClick={abrirArquivo} className={`flex w-full flex-col items-center justify-center rounded-lg border-2 border-dashed px-6 py-16 text-center ${arrastando ? 'border-marca-rosa bg-marca-lilas' : 'border-marca-borda'}`}>
-        <span className="text-lg font-semibold text-marca-escuro">Arraste aqui o TXT/ZPL original da Shopee, da TikTok Shop ou do Mercado Livre</span>
-        <span className="mt-1 text-sm text-marca-suave">ou clique para escolher • Shopee: "Etiqueta de Envio e Lista de Empacotamento" • TikTok: "Shipping label + Packing slip" • Mercado Livre: o TXT e o Controle.pdf juntos • até 100 pedidos / 25 MB</span>
+        <span className="text-lg font-semibold text-marca-escuro">Arraste aqui o ZIP ou o TXT/ZPL original da Shopee, da TikTok Shop ou do Mercado Livre</span>
+        <span className="mt-1 text-sm text-marca-suave">ou clique para escolher • Shopee: "Etiqueta de Envio e Lista de Empacotamento" • TikTok: "Shipping label + Packing slip" • Mercado Livre: o ZIP (ou o TXT e o Controle.pdf juntos) • até 100 pedidos / 25 MB</span>
         <span className="mt-3 text-xs text-marca-suave">O arquivo é lido no seu navegador; nada é enviado para servidores (exceto se você usar o PrintNode).</span>
       </button>
     );

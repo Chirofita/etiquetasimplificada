@@ -11,6 +11,10 @@
       barras e QR gerados pelo mesmo gerador do desktop (idênticos); gabarito em `src/test/fixtures/mercadolivre.json`.
       Lote real de 26/11 (7 vendas): mesmos dados, vendas e SKUs do desktop, 7 prontos, rastreio/chave/QR lidos 7/7.
 - [x] Etapa 5: tela nova (abas das lojas, vários arquivos no mesmo lote).
+- [x] ZIP aberto direto (26/11, `zip.ts`): o ZIP baixado da Shopee ou do Mercado Livre (TXT + Controle.pdf) e ZIP de
+      ZIPs (os do dia juntos num só). Sem biblioteca; "stored" e "deflate", nomes em UTF-8 ou CP850 (Windows), CRC-32
+      conferido, limites de tamanho (ZIP-bomba). ZIPs reais: extração igual byte a byte à do Python; o do dia (Mercado
+      Livre + 4 da Shopee) abriu 27 pedidos num lote só.
 
 # Atualização 12/11
 - [x] Temas claro/escuro com escolha salva.
