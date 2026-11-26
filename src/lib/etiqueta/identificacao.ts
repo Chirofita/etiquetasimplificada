@@ -163,21 +163,25 @@ export interface Leitura {
   final: Final;
   /** Leitura pelos desenhos aprendidos (true) ou pelo OCR (false). */
   porDesenhos: boolean;
+  /** Pelos desenhos, o ID INTEIRO saiu válido (14 caracteres). Letras encostadas (um desenho, duas letras) ou partidas
+   * deslocam o final e o fariam parecer outro pedido — medido num lote real da Shopee: 13 desenhos num ID de 14. */
+  completa?: boolean;
 }
 
 /** Confere se envio e lista são do mesmo pedido pelos FINAL últimos caracteres do ID — regra do desktop:
  * 'confirmado' (alguma leitura de cada lado compatível), 'provavel' (só trocas típicas do OCR), 'diferente' (letras
  * lidas que não batem) e 'nao_confirmado' (faltou leitura).
- * No site o OCR é o Tesseract, que troca letras com frequência: só leituras pelos DESENHOS dos dois lados podem
- * acusar 'diferente'; com OCR envolvido, o conflito fica 'nao_confirmado' (pendente, para conferir o ID impresso). */
+ * No site o OCR é o Tesseract, que troca letras com frequência: só o ID INTEIRO lido pelos DESENHOS dos dois lados pode
+ * acusar 'diferente'; com OCR envolvido ou leitura incompleta, o conflito fica 'nao_confirmado' (pendente). */
 export function conferirParFinais(envio: Leitura[], lista: Leitura[]): string {
   if (envio.some((x) => lista.some((y) => compativeis(x.final, y.final)))) return 'confirmado';
   if (!envio.length || !lista.length) return 'nao_confirmado';
   if (envio.some((x) => lista.some((y) => parecidos(x.final, y.final)))) return 'provavel';
+  // "Diferente" só com o ID inteiro lido pelos desenhos dos dois lados (leitura completa e válida).
+  const confiavel = (l: Leitura) => l.porDesenhos && l.completa;
   const todosConflitam = envio.every((x) => lista.every((y) => conflito(x.final, y.final)));
-  const desenhosDosDoisLados = envio.some((x) => x.porDesenhos) && lista.some((y) => y.porDesenhos);
-  if (todosConflitam && desenhosDosDoisLados) {
-    const soDesenhos = envio.filter((x) => x.porDesenhos).every((x) => lista.filter((y) => y.porDesenhos).every((y) => conflito(x.final, y.final)));
+  if (todosConflitam && envio.some(confiavel) && lista.some(confiavel)) {
+    const soDesenhos = envio.filter(confiavel).every((x) => lista.filter(confiavel).every((y) => conflito(x.final, y.final)));
     if (soDesenhos) return 'diferente';
   }
   return 'nao_confirmado';
@@ -189,6 +193,6 @@ export function leiturasDoLado(idOcr: string, linha: Gray | null): Leitura[] {
   const doOcr = finalDoOcr(idOcr);
   if (doOcr) r.push({ final: doOcr, porDesenhos: false });
   const porLetras = finalPorLetras(linha);
-  if (porLetras) r.push({ final: porLetras, porDesenhos: true });
+  if (porLetras) r.push({ final: porLetras, porDesenhos: true, completa: !!lerPorLetras(linha) });
   return r;
 }

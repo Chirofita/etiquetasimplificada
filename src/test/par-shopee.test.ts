@@ -31,6 +31,21 @@ describe('par da Shopee: mesmo resultado do desktop', () => {
     });
 });
 
+describe('alarme falso de "lista de outro pedido"', () => {
+  const final = (t: string) => [...t].map((c) => new Set([c]));
+  it('leitura pelos desenhos incompleta (letras encostadas) não acusa diferente', () => {
+    // Lote real: 13 desenhos num ID de 14 — o final lido pelos desenhos fica deslocado e parece outro pedido.
+    const envio = [{ final: final('8?P?4'), porDesenhos: true, completa: false }];
+    const lista = [{ final: final('PPVVC'), porDesenhos: true, completa: true }];
+    expect(conferirParFinais(envio, lista)).toBe('nao_confirmado');
+  });
+  it('ID inteiro lido pelos desenhos dos dois lados, diferente: acusa', () => {
+    const envio = [{ final: final('2CD34'), porDesenhos: true, completa: true }];
+    const lista = [{ final: final('2DC43'), porDesenhos: true, completa: true }];
+    expect(conferirParFinais(envio, lista)).toBe('diferente');
+  });
+});
+
 describe('letras do ID', () => {
   it('ID lido igual nos dois lados ensina as letras; depois, o ID sai pelos desenhos', () => {
     letras.usar(new letras.Dicionario());

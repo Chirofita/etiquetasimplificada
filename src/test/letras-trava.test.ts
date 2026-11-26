@@ -8,6 +8,7 @@ import { Gray } from '@/lib/etiqueta/imagem';
 import * as letras from '@/lib/etiqueta/letras';
 import { celulas, travar } from '@/lib/etiqueta/trava';
 import { pendencias, proximaPendencia } from '@/lib/atualizacao';
+import { LETRAS_BASE, VERSAO_BASE } from '@/lib/etiqueta/letras-base';
 
 interface Img { w: number; h: number; z: string }
 const g = JSON.parse(readFileSync(path.join(__dirname, 'fixtures', 'letras-trava.json'), 'utf8'));
@@ -82,6 +83,33 @@ describe('pendências (mesmas regras do desktop)', () => {
     expect(proximaPendencia(lista, 0)).toBe(2);
     expect(proximaPendencia(lista, 2)).toBe(0);
     expect(proximaPendencia([pedido({ travados: ['x'] }), pedido()], 0)).toBeNull();
+  });
+});
+
+describe('dicionário de fábrica', () => {
+  const armazenamento = (inicial: Record<string, string> = {}) => {
+    const memoria = new Map(Object.entries(inicial));
+    vi.stubGlobal('localStorage', { getItem: (k: string) => memoria.get(k) ?? null, setItem: (k: string, v: string) => void memoria.set(k, v) });
+    return memoria;
+  };
+  const novoPadrao = () => {
+    letras.usar(null as unknown as letras.Dicionario); // força recarregar do armazenamento
+    return letras.padrao();
+  };
+  it('navegador novo começa com a base (o que o desktop aprendeu)', () => {
+    armazenamento();
+    expect(novoPadrao().tamanho).toBe(Object.keys(LETRAS_BASE.letras).length);
+  });
+  it('navegador que já usava o site soma a base nova uma vez, sem perder o que aprendeu', () => {
+    const memoria = armazenamento({ 'etiqueta-letras': JSON.stringify({ versao: 1, letras: { 'proprio|1x1|00': { z: 5 } } }), 'etiqueta-letras-base': '1' });
+    const d = novoPadrao();
+    expect(d.letra('proprio|1x1|00')).toBe('z');
+    expect(d.tamanho).toBe(Object.keys(LETRAS_BASE.letras).length + 1);
+    expect(memoria.get('etiqueta-letras-base')).toBe(String(VERSAO_BASE));
+    const k = Object.keys(LETRAS_BASE.letras)[0];
+    const vezes = (dd: letras.Dicionario) => [...(dd.letras.get(k)?.values() ?? [])].reduce((a, b) => a + b, 0);
+    const depois = vezes(d);
+    expect(vezes(novoPadrao())).toBe(depois); // abrir de novo não soma outra vez
   });
 });
 

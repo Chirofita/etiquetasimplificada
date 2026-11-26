@@ -6,7 +6,7 @@
 // A chave é a MESMA do desktop (bits empacotados como o modo '1' do Pillow), então o letras.json aprendido lá serve
 // aqui. Dicionário salvo no navegador (localStorage); começa pela base que vem com o programa.
 import { Gray, crop } from './imagem';
-import { LETRAS_BASE } from './letras-base';
+import { LETRAS_BASE, VERSAO_BASE } from './letras-base';
 
 export const CERTEZA = 0.9; // fração mínima das vezes em que o desenho foi aquela letra
 // Para a TRAVA do reforço, a letra precisa ter sido vista ao menos 3 vezes como a mesma letra. Correção digitada
@@ -355,19 +355,37 @@ export class Dicionario {
 }
 
 let padraoAtual: Dicionario | null = null;
+const CHAVE_VERSAO_BASE = 'etiqueta-letras-base';
 
-/** Dicionário do site: a base que vem com o programa + o que foi aprendido neste navegador. */
+/** Dicionário do site: o de fábrica (o que o desktop aprendeu + treino com lotes reais) + o aprendido neste navegador.
+ * Navegador novo começa pela base; navegador que já usava o site soma a base nova UMA vez quando ela muda (sem perder
+ * o que aprendeu sozinho). */
 export function padrao(): Dicionario {
   if (!padraoAtual) {
-    let salvo: DadosLetras | null = null;
+    let salvo: DadosLetras | null = null, versaoAplicada: string | null = null;
     try {
-      const texto = typeof localStorage !== 'undefined' ? localStorage.getItem(CHAVE_ARMAZENAMENTO) : null;
-      salvo = texto ? (JSON.parse(texto) as DadosLetras) : null;
+      if (typeof localStorage !== 'undefined') {
+        const texto = localStorage.getItem(CHAVE_ARMAZENAMENTO);
+        salvo = texto ? (JSON.parse(texto) as DadosLetras) : null;
+        versaoAplicada = localStorage.getItem(CHAVE_VERSAO_BASE);
+      }
     } catch {
       salvo = null; // salvo corrompido: recomeça da base
     }
-    // O salvo já inclui a base (como no desktop, o arquivo guarda tudo); sem salvo, começa só pela base.
+    // O salvo já inclui a base aplicada antes (como no desktop, o arquivo guarda tudo).
     padraoAtual = new Dicionario(salvo ? [salvo] : [LETRAS_BASE], CHAVE_ARMAZENAMENTO);
+    if (versaoAplicada !== String(VERSAO_BASE)) {
+      if (salvo) {
+        padraoAtual.somar(LETRAS_BASE);
+        padraoAtual.alterado = true;
+        padraoAtual.salvar();
+      }
+      try {
+        localStorage.setItem(CHAVE_VERSAO_BASE, String(VERSAO_BASE));
+      } catch {
+        /* sem armazenamento: a base vale nesta sessão */
+      }
+    }
   }
   return padraoAtual;
 }
