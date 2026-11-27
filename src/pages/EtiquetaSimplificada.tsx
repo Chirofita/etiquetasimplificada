@@ -6,6 +6,7 @@ import { aprenderConferencia, criarPedidos, criarPedidosEnvios, criarPedidosMl, 
 import { eArquivoMl, paginasDoPdf, vendasDasPaginas, type VendaMl } from '@/lib/etiqueta/mercadolivre';
 import { declaracoesDasPaginas, eDeclaracao } from '@/lib/etiqueta/declaracao';
 import { eArquivoTiktok } from '@/lib/etiqueta/tiktok';
+import { identificar } from '@/lib/etiqueta/identidade';
 import { abrirZips } from '@/lib/etiqueta/zip';
 import * as letras from '@/lib/etiqueta/letras';
 import { classificar, registrar, type RegistroEtiqueta, type Situacao } from '@/lib/etiqueta/historico';
@@ -293,13 +294,22 @@ export default function EtiquetaSimplificada() {
         if (eArquivoMl(texto)) novos = criarPedidosMl(texto, vendas, nomePdf);
         else if (eArquivoTiktok(texto)) novos = criarPedidos(await lerZpl(texto, true));
         else {
-          // Shopee: com a lista junto (pares envio/lista, a lista vem deitada) ou só com as etiquetas de envio (em pé),
-          // quando a declaração vem em PDF.
-          const imagens = await lerZpl(texto, true, false);
-          if (imagens.every((im) => im.h > im.w)) {
-            if (!declaracoes.length) throw new Error('este TXT só tem as etiquetas de envio: abra junto o PDF da declaração de conteúdo (content_declaration.pdf) ou o ZIP inteiro.');
-            novos = criarPedidosEnvios(imagens, declaracoes);
-          } else novos = criarPedidos(await lerZpl(texto, true));
+          // Shopee: o TXT de sempre (pares envio/lista) ou, no modelo com a declaração em PDF, só as etiquetas de envio.
+          // O modelo novo só vale com a declaração aberta junto E com TODAS as etiquetas do TXT tendo um rastreio que
+          // está na declaração; em qualquer outro caso, é o TXT de sempre (as duas imagens vêm em pé, 816 × 1218, então
+          // o formato da imagem não separa os modelos).
+          let soEnvios: Gray[] | null = null;
+          if (declaracoes.length) {
+            const imagens = await lerZpl(texto, true, false);
+            const conhecidos = new Set(declaracoes.map((d) => d.rastreio));
+            const rastreios = await Promise.all(imagens.map(async (im) => (await identificar(im)).rastreio));
+            if (rastreios.every((r) => r && conhecidos.has(r))) soEnvios = imagens;
+          }
+          try {
+            novos = soEnvios ? criarPedidosEnvios(soEnvios, declaracoes) : criarPedidos(await lerZpl(texto, true));
+          } catch (e) {
+            throw new Error(`${(e as Error).message} Se for o modelo "Etiqueta de Envio ZPL + Declaração de Conteúdo", abra o ZIP inteiro (ou o TXT e o PDF juntos).`);
+          }
         }
         for (const p of novos) lista.push({ ...p, numero: lista.length + 1, arquivo: origem.get(f) ?? f.name });
       } catch (e) {
