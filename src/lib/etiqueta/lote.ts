@@ -10,6 +10,7 @@ import { celulas, travados, travarTiktok } from './trava';
 import * as layout from './layout';
 import * as letras from './letras';
 import * as mercadolivre from './mercadolivre';
+import { comporDeclaracao, recorteDaDeclaracao, resumoDaDeclaracao, type Declaracao } from './declaracao';
 import * as tiktok from './tiktok';
 
 export type Loja = 'shopee' | 'tiktok' | 'mercadolivre';
@@ -44,6 +45,17 @@ export interface Pedido {
   arquivo?: string;
   /** Mercado Livre: envio é o envio desenhado e lista é a DANFE desenhada (para as abas de conferência). */
   ml?: PedidoMlSite | null;
+  /** Shopee com a declaração em PDF: lista é o recorte da declaração desenhado do PDF. */
+  declaracao?: PedidoDeclaracao | null;
+}
+
+/** Declaração de conteúdo lida de um PDF, com o PDF de onde veio (para desenhar o recorte). */
+export type DeclaracaoPdf = Declaracao & { pdf: Uint8Array; arquivo: string };
+/** Shopee, modelo "Etiqueta de Envio ZPL + Declaração de Conteúdo": a declaração é achada pelo rastreio do envio. */
+export interface PedidoDeclaracao {
+  candidatas: DeclaracaoPdf[];
+  dados: DeclaracaoPdf | null;
+  recorte: Gray | null;
 }
 
 export interface Configuracao {
@@ -62,6 +74,16 @@ export function criarPedidos(imagens: Gray[]): Pedido[] {
       loja: tiktok.eTiktok(imagens[i], imagens[i + 1]) ? 'tiktok' : 'shopee', codigos: null,
     });
   return r;
+}
+
+/** Shopee com a declaração em PDF: um pedido por etiqueta de envio do TXT. A declaração de cada um é achada no
+ * processamento, pelo rastreio lido no código de barras do envio (exato, sem OCR). */
+export function criarPedidosEnvios(envios: Gray[], candidatas: DeclaracaoPdf[]): Pedido[] {
+  return envios.map((envio, i) => ({
+    numero: i + 1, envio, lista: new Gray(1, 1), selecionado: true, sku: '', top: 225, resultado: null, erro: 'Aguardando leitura',
+    controle: null, identidade: null, situacao: 'Verificando…', loja: 'shopee', codigos: null,
+    declaracao: { candidatas, dados: null, recorte: null },
+  }));
 }
 
 /** Pedidos do TXT do Mercado Livre, já ligados às vendas do Controle.pdf (se aberto junto). Desenhar o envio e a DANFE
@@ -95,7 +117,12 @@ export function montar(p: Pedido, cfg: Configuracao): Pick<Pedido, 'resultado' |
     if (!p.sku.trim()) throw new Error('Informe o SKU antes de gerar a etiqueta.');
     const loja = lojaDe(p);
     let resultado: Gray;
-    if (loja === 'mercadolivre') {
+    if (p.declaracao) {
+      // Shopee com a declaração em PDF: layout único no rolo 10x15 (envio girado, declaração e faixa).
+      if (!p.declaracao.recorte) throw new Error('A declaração de conteúdo ainda não foi desenhada. Clique em Reprocessar.');
+      resultado = comporDeclaracao(p.envio, p.declaracao.recorte, controle?.resumo ?? '', p.sku);
+      if (controle) controle.listaExtra = false; // os bens estão na própria declaração impressa
+    } else if (loja === 'mercadolivre') {
       // Mercado Livre: layout único no rolo 10x15 (a orientação escolhida não muda nada), como no desktop.
       if (!p.ml?.pecas) throw new Error('A etiqueta do Mercado Livre ainda não foi desenhada. Clique em Reprocessar.');
       const c = mercadolivre.compor(p.ml.pecas, controle?.resumo ?? '', p.sku);
@@ -115,9 +142,10 @@ export function montar(p: Pedido, cfg: Configuracao): Pick<Pedido, 'resultado' |
     if (controle) {
       // Campos que a trava tirou do reforço: viram a pendência "reforço travado" (como no desktop). Mercado Livre: ZPL e
       // PDF são texto exato, não há leitura de imagem a travar.
-      if (loja !== 'mercadolivre') controle.travados = travados(p.lista, controle.resumo, p.sku, loja);
+      // A declaração em PDF também é texto exato.
+      if (loja !== 'mercadolivre' && !p.declaracao) controle.travados = travados(p.lista, controle.resumo, p.sku, loja);
       controle.loja = loja;
-      controle.girada = loja === 'mercadolivre' || cfg.orientacao === 'horizontal-rolo';
+      controle.girada = loja === 'mercadolivre' || !!p.declaracao || cfg.orientacao === 'horizontal-rolo';
     }
     return { resultado, erro: '', controle };
   } catch (e) {
@@ -129,7 +157,7 @@ export function montar(p: Pedido, cfg: Configuracao): Pick<Pedido, 'resultado' |
  * letras com peso de confirmação, e a trava passa a aceitar esses valores. Aprender é um extra: nunca atrapalha. */
 export function aprenderConferencia(p: Pedido) {
   try {
-    if (lojaDe(p) === 'mercadolivre') return; // ZPL e PDF são texto exato: não há letras a aprender
+    if (lojaDe(p) === 'mercadolivre' || p.declaracao) return; // ZPL e PDF são texto exato: não há letras a aprender
     const resumo = p.controle ? aplicarSku(p.controle.resumo, p.sku) : '';
     if (lojaDe(p) === 'tiktok') {
       letras.padrao().aprenderCorrecoes(
@@ -202,8 +230,35 @@ async function processarMl(p: Pedido, cfg: Configuracao): Promise<Partial<Pedido
 }
 
 /** Leitura completa de um pedido (OCR + códigos) e montagem. */
+/** Shopee com a declaração em PDF: rastreio do envio (código de barras) → declaração com o mesmo rastreio → dados exatos. */
+async function processarDeclaracao(p: Pedido, cfg: Configuracao): Promise<Partial<Pedido>> {
+  const identidade = p.identidade ?? (await identificar(p.envio));
+  const decl = p.declaracao!;
+  const dados = decl.dados ?? decl.candidatas.find((d) => d.rastreio === identidade.rastreio) ?? null;
+  if (!dados)
+    return {
+      identidade, resultado: null,
+      erro: identidade.rastreio
+        ? 'Declaração de conteúdo não encontrada para o rastreio deste envio. Abra o PDF da declaração do mesmo lote (ou o ZIP inteiro).'
+        : 'O rastreio não foi lido no código de barras do envio: não dá para achar a declaração deste pedido.',
+    };
+  const recorte = decl.recorte ?? (await recorteDaDeclaracao(dados.pdf, dados));
+  const declaracao = { ...decl, dados, recorte };
+  let { controle, sku } = p;
+  if (!controle) {
+    const [resumo, skuDecl] = resumoDaDeclaracao(dados);
+    controle = { pedido: dados.rastreio, destinatario: dados.destinatario, resumo, aviso: '', loja: 'shopee' };
+    sku = sku || skuDecl;
+  }
+  const mudancas: Partial<Pedido> = { identidade, declaracao, lista: recorte };
+  if (!sku)
+    return { ...mudancas, sku: '', resultado: null, controle, erro: 'SKU não encontrado na declaração. Digite o SKU no campo SKU e clique em Atualizar prévia.' };
+  return { ...mudancas, sku, ...montar({ ...p, ...mudancas, sku, controle }, cfg) };
+}
+
 export async function processar(p: Pedido, cfg: Configuracao): Promise<Partial<Pedido>> {
   if (lojaDe(p) === 'mercadolivre') return processarMl(p, cfg);
+  if (p.declaracao) return processarDeclaracao(p, cfg);
   const mudancas: Partial<Pedido> = {};
   if (!p.identidade) {
     try {

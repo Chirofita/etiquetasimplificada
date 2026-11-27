@@ -7,7 +7,7 @@
 //
 // Etiqueta 10x15 (816 × 1200): envio e DANFE reduzidos a 62% e girados, um sobre o outro; embaixo, uma faixa em pé com
 // SKU, variação e quantidade e a chave de acesso redesenhada com barras de 2 pontos (a 62% ela teria barras de 1 ponto).
-import { Gray, line, paste, rectangle, rotate270, threshold } from './imagem';
+import { Gray, crop, fromImageData, line, novoCanvas, paste, rectangle, rotate270, threshold } from './imagem';
 import { linhasReforco } from './reforco';
 import { unidadesDe } from './tiktok';
 import { escalar, simbolo } from './gerador';
@@ -131,7 +131,7 @@ export interface VendaMl {
 /** Uma página do PDF: largura e os textos com posição [x, y, tamanho, texto] (como o pypdf os entrega no desktop). */
 export interface PaginaPdf {
   largura: number;
-  itens: [number, number, number, string][];
+  itens: [x: number, y: number, tamanho: number, texto: string, largura?: number][];
 }
 
 /** Vendas do PDF de controle, a partir dos textos de cada página: cada venda começa num código de identificação
@@ -195,13 +195,24 @@ export function vendasDasPaginas(paginas: PaginaPdf[]): VendaMl[] {
 interface ItemPdf {
   str?: string;
   transform?: number[];
+  width?: number;
+}
+interface Viewport {
+  width: number;
+  height: number;
+  convertToViewportPoint(x: number, y: number): number[];
 }
 interface Pdfjs {
   GlobalWorkerOptions: { workerSrc: string };
   getDocument(opcoes: Record<string, unknown>): {
     promise: Promise<{
       numPages: number;
-      getPage(n: number): Promise<{ view: number[]; getTextContent(): Promise<{ items: ItemPdf[] }> }>;
+      getPage(n: number): Promise<{
+        view: number[];
+        getTextContent(): Promise<{ items: ItemPdf[] }>;
+        getViewport(o: { scale: number }): Viewport;
+        render(o: { canvasContext: unknown; viewport: Viewport; background?: string }): { promise: Promise<void> };
+      }>;
     }>;
     destroy(): Promise<void>;
   };
@@ -232,11 +243,34 @@ export async function paginasDoPdf(dados: Uint8Array): Promise<PaginaPdf[]> {
         const texto = (item.str ?? '').trim();
         if (!texto || !item.transform) continue;
         const [, , c, d, x, y] = item.transform;
-        itens.push([x, y, Math.hypot(c, d), texto]);
+        itens.push([x, y, Math.hypot(c, d), texto, item.width ?? 0]);
       }
       paginas.push({ largura: pagina.view[2] - pagina.view[0], itens });
     }
     return paginas;
+  } finally {
+    await tarefa.destroy();
+  }
+}
+
+/** Uma faixa da página `numero` desenhada com `largura` pontos de largura (pdf.js no canvas do navegador): da altura
+ * `yTopo` até `yBase`, em coordenadas da página (origem embaixo, como as posições de paginasDoPdf). Preto e branco. */
+export async function desenharFaixaDaPagina(dados: Uint8Array, numero: number, yTopo: number, yBase: number, largura: number): Promise<Gray> {
+  const pdfjs = await carregarPdfjs();
+  const tarefa = pdfjs.getDocument({ data: dados, isEvalSupported: false, verbosity: 0 });
+  try {
+    const pagina = await (await tarefa.promise).getPage(numero);
+    const vista = pagina.getViewport({ scale: largura / (pagina.view[2] - pagina.view[0]) });
+    const w = Math.ceil(vista.width), h = Math.ceil(vista.height);
+    const canvas = novoCanvas(w, h);
+    const ctx = canvas.getContext('2d') as CanvasRenderingContext2D;
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, w, h);
+    await pagina.render({ canvasContext: ctx, viewport: vista, background: '#fff' }).promise;
+    const topo = Math.max(0, Math.floor(vista.convertToViewportPoint(0, yTopo)[1]));
+    const base = Math.min(h, Math.ceil(vista.convertToViewportPoint(0, yBase)[1]));
+    const inteira = fromImageData(ctx.getImageData(0, 0, w, h));
+    return threshold(crop(inteira, 0, topo, w, base), 160);
   } finally {
     await tarefa.destroy();
   }
@@ -306,6 +340,32 @@ function caber(texto: string, largura: number, tamanho: number, minimo = 14): [s
   return [texto, tamanho];
 }
 
+/** Faixa de 74 pontos de altura a partir de `y0`: SKU e variação (um produto) ou "N ITENS • N UNIDADES" + `verLista`
+ * (vários), e a caixa com a quantidade ou o número de itens. Devolve se o pedido tem vários produtos. */
+export function desenharFaixa(rolo: Gray, y0: number, resumo: string, sku: string, verLista = 'VER LISTA NA ETIQUETA SEGUINTE'): boolean {
+  const linhas = linhasReforco(resumo || (sku ? `${sku} | ? | | ` : ''));
+  const caixa = [ROLO[0] - 128, y0, ROLO[0] - 8, y0 + 74] as const;
+  let rotulo: string, valor: string;
+  if (linhas.length === 1) {
+    const [codigo, quantidade, variacao] = linhas[0];
+    let [t, tam] = caber(`SKU ${codigo}`, caixa[0] - 24, 32);
+    escrever(rolo, t, 12, y0, tam);
+    [t, tam] = caber(variacao, caixa[0] - 24, 22);
+    escrever(rolo, t, 12, y0 + 40, tam);
+    [rotulo, valor] = ['QNT', quantidade];
+  } else {
+    const [t, tam] = caber(`${linhas.length} ITENS • ${unidadesDe(linhas)}`, caixa[0] - 24, 30);
+    escrever(rolo, t, 12, y0, tam);
+    escrever(rolo, verLista, 12, y0 + 40, 18);
+    [rotulo, valor] = ['ITENS', String(linhas.length)];
+  }
+  rectangle(rolo, caixa[0], caixa[1], caixa[2], caixa[3], { outline: 0, width: 3 });
+  escrever(rolo, rotulo, caixa[0] + 10, caixa[1] + 6, 14);
+  const [t, tam] = caber(valor, caixa[2] - caixa[0] - 60, 46);
+  escrever(rolo, t, caixa[0] + 54, caixa[1] + 8, tam);
+  return linhas.length > 1;
+}
+
 /** Etiqueta 10x15: envio em cima, DANFE embaixo (girados), e a faixa com SKU, variação e quantidade (ou "N ITENS •
  * VER LISTA" + etiqueta extra com a lista) e a chave de acesso redesenhada. O texto da faixa sai na mesma altura e
  * com a mesma medida do desktop (escrever / larguraTexto). */
@@ -329,26 +389,7 @@ export function compor(pecas: PecasMl, resumo: string, sku = ''): { imagem: Gray
   line(rolo, 8, y0, ROLO[0] - 8, y0, 0, 2);
   y0 += 8;
   // Faixa: SKU, variação e quantidade (ou resumo de vários itens) + chave de acesso redesenhada.
-  const linhas = linhasReforco(resumo || (sku ? `${sku} | ? | | ` : ''));
-  const caixa = [ROLO[0] - 128, y0, ROLO[0] - 8, y0 + 74] as const;
-  let rotulo: string, valor: string, extra: boolean;
-  if (linhas.length === 1) {
-    const [codigo, quantidade, variacao] = linhas[0];
-    let [t, tam] = caber(`SKU ${codigo}`, caixa[0] - 24, 32);
-    escrever(rolo, t, 12, y0, tam);
-    [t, tam] = caber(variacao, caixa[0] - 24, 22);
-    escrever(rolo, t, 12, y0 + 40, tam);
-    [rotulo, valor, extra] = ['QNT', quantidade, false];
-  } else {
-    const [t, tam] = caber(`${linhas.length} ITENS • ${unidadesDe(linhas)}`, caixa[0] - 24, 30);
-    escrever(rolo, t, 12, y0, tam);
-    escrever(rolo, 'VER LISTA NA ETIQUETA SEGUINTE', 12, y0 + 40, 18);
-    [rotulo, valor, extra] = ['ITENS', String(linhas.length), true];
-  }
-  rectangle(rolo, caixa[0], caixa[1], caixa[2], caixa[3], { outline: 0, width: 3 });
-  escrever(rolo, rotulo, caixa[0] + 10, caixa[1] + 6, 14);
-  const [t, tam] = caber(valor, caixa[2] - caixa[0] - 60, 46);
-  escrever(rolo, t, caixa[0] + 54, caixa[1] + 8, tam);
+  const extra = desenharFaixa(rolo, y0, resumo, sku);
   if (pecas.chave) {
     const y = y0 + 84;
     const codigo = escalar(pecas.chave, 2, Math.max(20, ROLO[1] - y - 26));

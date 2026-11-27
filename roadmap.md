@@ -15,6 +15,11 @@
       ZIPs (os do dia juntos num só). Sem biblioteca; "stored" e "deflate", nomes em UTF-8 ou CP850 (Windows), CRC-32
       conferido, limites de tamanho (ZIP-bomba). ZIPs reais: extração igual byte a byte à do Python; o do dia (Mercado
       Livre + 4 da Shopee) abriu 27 pedidos num lote só.
+- [x] Shopee "Etiqueta de Envio ZPL + Declaração de Conteúdo" (26/11, em teste, `declaracao.ts`): o TXT só com os
+      envios e a declaração em PDF com texto. Par exato pelo rastreio (código de barras do envio = "Código de
+      Rastreamento" do PDF), SKU/variação/quantidade do texto, sem OCR e sem trava. Etiqueta 10x15: envio girado a 2/3,
+      a declaração do PDF em pé e a faixa. Testado com 1 pedido real; falta um lote com vários pedidos e produtos.
+      Só no site (o desktop precisaria de uma biblioteca para desenhar PDF).
 
 # Atualização 12/11
 - [x] Temas claro/escuro com escolha salva.

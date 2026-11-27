@@ -28,13 +28,14 @@ async function inflarZlib(bytes: Uint8Array): Promise<Uint8Array> {
   return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 
-/** Devolve as imagens na ordem do arquivo: envio 1, lista 1, envio 2, lista 2... */
-export async function lerZpl(textoBruto: string, lote = true): Promise<Gray[]> {
+/** Devolve as imagens na ordem do arquivo: envio 1, lista 1, envio 2, lista 2... Com `exigirPares` falso, aceita também
+ * o TXT só com etiquetas de envio (modelo "Etiqueta de Envio ZPL + Declaração de Conteúdo", a declaração vem em PDF). */
+export async function lerZpl(textoBruto: string, lote = true, exigirPares = true): Promise<Gray[]> {
   const texto = textoBruto.replace(/^﻿/, '');
   // TikTok Shop: "Shipping label+Packing slip" (^GFA). Mesmo contrato: envio 1, lista 1, envio 2...
   if (eArquivoTiktok(texto)) return lerArquivoTiktok(texto);
   const matches = [...texto.matchAll(PADRAO)];
-  if (!matches.length || matches.length % 2 || (!lote && matches.length !== 2))
+  if (!matches.length || (exigirPares && (matches.length % 2 || (!lote && matches.length !== 2))))
     throw new Error('O arquivo precisa conter pares completos de envio e lista (modelo Shopee Z64).');
   if (matches.length > 200) throw new Error('Limite de 100 pedidos por arquivo.');
   const resto = texto.replace(PADRAO, '');

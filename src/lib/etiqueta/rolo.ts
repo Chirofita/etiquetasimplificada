@@ -9,7 +9,7 @@ const JANELA_BARRAS = [20, 640, 600, 860] as const;
 const MIN_TRANSICOES = 40;
 const MARGEM_LIMPA = 3;
 
-export function localizarBarras(im: Gray, janela = JANELA_BARRAS): [number, number, number, number] | null {
+export function localizarBarras(im: Gray, janela: readonly [number, number, number, number] = JANELA_BARRAS): [number, number, number, number] | null {
   const [esq, topo] = janela;
   const dir = Math.min(janela[2], im.w), base = Math.min(janela[3], im.h);
   const preto = (x: number, y: number) => im.d[y * im.w + x] < 128;
@@ -40,7 +40,7 @@ export function localizarBarras(im: Gray, janela = JANELA_BARRAS): [number, numb
   return [colunas[0], y0, colunas[colunas.length - 1] + 1, y1];
 }
 
-function reduzirBarras(bloco: Gray) {
+export function reduzirBarras(bloco: Gray) {
   const largura = Math.floor((bloco.w * 2 + 2) / 3);
   const altura = Math.max(1, Math.round((bloco.h * 2) / 3));
   const colunas = resizeNearest(bloco, bloco.w, altura);

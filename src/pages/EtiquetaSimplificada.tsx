@@ -2,8 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Gray, fromPngBlob, rotate270, toPngBlob } from '@/lib/etiqueta/imagem';
 import { gerarZpl, lerZpl } from '@/lib/etiqueta/zpl';
 import { ORIENTACOES, type Orientacao } from '@/lib/etiqueta/montagem';
-import { aprenderConferencia, criarPedidos, criarPedidosMl, ligarControle, lojaDe, montar, paginasExtras, processar, type Configuracao, type Loja, type Pedido } from '@/lib/etiqueta/lote';
-import { eArquivoMl, lerControlePdf, type VendaMl } from '@/lib/etiqueta/mercadolivre';
+import { aprenderConferencia, criarPedidos, criarPedidosEnvios, criarPedidosMl, ligarControle, type DeclaracaoPdf, lojaDe, montar, paginasExtras, processar, type Configuracao, type Loja, type Pedido } from '@/lib/etiqueta/lote';
+import { eArquivoMl, paginasDoPdf, vendasDasPaginas, type VendaMl } from '@/lib/etiqueta/mercadolivre';
+import { declaracoesDasPaginas, eDeclaracao } from '@/lib/etiqueta/declaracao';
+import { eArquivoTiktok } from '@/lib/etiqueta/tiktok';
 import { abrirZips } from '@/lib/etiqueta/zip';
 import * as letras from '@/lib/etiqueta/letras';
 import { classificar, registrar, type RegistroEtiqueta, type Situacao } from '@/lib/etiqueta/historico';
@@ -244,13 +246,30 @@ export default function EtiquetaSimplificada() {
     const ehPdf = (f: File) => /\.pdf$/i.test(f.name);
     let vendas: VendaMl[] | null = null;
     const pdfs: string[] = [];
+    // PDF: o Controle.pdf do Mercado Livre ou a declaração de conteúdo da Shopee (modelo com a declaração em PDF).
+    const declaracoes: DeclaracaoPdf[] = [];
+    let paginasSemDeclaracao = 0;
     for (const f of arquivos.filter(ehPdf)) {
       try {
         if (f.size > 25 * 1024 * 1024) throw new Error('limite de 25 MB por arquivo.');
-        vendas = [...(vendas ?? []), ...(await lerControlePdf(new Uint8Array(await f.arrayBuffer())))];
-        pdfs.push(f.name);
+        const bytes = new Uint8Array(await f.arrayBuffer());
+        let paginas;
+        try {
+          paginas = await paginasDoPdf(bytes.slice());
+        } catch (e) {
+          throw new Error(`Não foi possível ler o PDF (${(e as Error).message}).`);
+        }
+        if (eDeclaracao(paginas)) {
+          const r = declaracoesDasPaginas(paginas);
+          if (!r.declaracoes.length) throw new Error('declaração de conteúdo sem código de rastreamento legível.');
+          declaracoes.push(...r.declaracoes.map((d) => ({ ...d, pdf: bytes, arquivo: f.name })));
+          paginasSemDeclaracao += r.ignoradas;
+        } else {
+          vendas = [...(vendas ?? []), ...vendasDasPaginas(paginas)];
+          pdfs.push(f.name);
+        }
       } catch (e) {
-        recusados.push(`${f.name}: ${(e as Error).message} Em PDF, só o Controle.pdf do Mercado Livre é aceito.`);
+        recusados.push(`${f.name}: ${(e as Error).message} Em PDF, só o Controle.pdf do Mercado Livre e a declaração de conteúdo da Shopee são aceitos.`);
       }
     }
     const nomePdf = pdfs.join(', ');
@@ -270,14 +289,25 @@ export default function EtiquetaSimplificada() {
         if (f.size > 25 * 1024 * 1024) throw new Error('limite de 25 MB por arquivo.');
         if (/\.rar$/i.test(f.name)) throw new Error('RAR não é aceito; abra o ZIP baixado ou extraia e abra o TXT/ZPL original.');
         const texto = await f.text();
-        const novos = eArquivoMl(texto) ? criarPedidosMl(texto, vendas, nomePdf) : criarPedidos(await lerZpl(texto, true));
+        let novos: Pedido[];
+        if (eArquivoMl(texto)) novos = criarPedidosMl(texto, vendas, nomePdf);
+        else if (eArquivoTiktok(texto)) novos = criarPedidos(await lerZpl(texto, true));
+        else {
+          // Shopee: com a lista junto (pares envio/lista, a lista vem deitada) ou só com as etiquetas de envio (em pé),
+          // quando a declaração vem em PDF.
+          const imagens = await lerZpl(texto, true, false);
+          if (imagens.every((im) => im.h > im.w)) {
+            if (!declaracoes.length) throw new Error('este TXT só tem as etiquetas de envio: abra junto o PDF da declaração de conteúdo (content_declaration.pdf) ou o ZIP inteiro.');
+            novos = criarPedidosEnvios(imagens, declaracoes);
+          } else novos = criarPedidos(await lerZpl(texto, true));
+        }
         for (const p of novos) lista.push({ ...p, numero: lista.length + 1, arquivo: origem.get(f) ?? f.name });
       } catch (e) {
         recusados.push(`${f.name}: ${(e as Error).message}`);
       }
     }
     if (!lista.length)
-      return setAviso({ tipo: 'erro', texto: recusados.length ? `Arquivo não suportado:\n${recusados.join('\n')}` : 'Controle.pdf lido, mas falta o TXT do Mercado Livre: selecione o TXT e o Controle.pdf juntos.' });
+      return setAviso({ tipo: 'erro', texto: recusados.length ? `Arquivo não suportado:\n${recusados.join('\n')}` : 'PDF lido, mas falta o TXT das etiquetas: selecione o TXT e o PDF juntos (ou abra o ZIP baixado).' });
     if (lista.length > LIMITE_PEDIDOS) return setAviso({ tipo: 'erro', texto: `${lista.length} pedidos: o limite é ${LIMITE_PEDIDOS} por vez. Abra menos arquivos.` });
     const avisos: string[] = [];
     if (recusados.length) avisos.push(`Alguns arquivos não foram abertos (os demais foram abertos normalmente):\n${recusados.join('\n')}`);
@@ -285,6 +315,7 @@ export default function EtiquetaSimplificada() {
     if (pedidosMl.length && !vendas) avisos.push('Mercado Livre: falta o Controle.pdf (é dele que vêm o SKU, a quantidade e a variação). Abra o PDF agora (só ele) ou abra o TXT e o PDF juntos.');
     else if (pedidosMl.some((p) => !p.ml!.venda))
       avisos.push(`Mercado Livre: ${pedidosMl.filter((p) => !p.ml!.venda).length} de ${pedidosMl.length} pedido(s) não estão no Controle.pdf aberto (PDF de outro lote?). Confira antes de imprimir.`);
+    if (paginasSemDeclaracao) avisos.push(`Declaração de conteúdo: ${paginasSemDeclaracao} página(s) sem título ou sem código de rastreamento foram ignoradas. Confira se algum pedido ficou sem declaração.`);
     if (avisos.length) setAviso({ tipo: 'erro', texto: avisos.join('\n\n') });
     else if (ignorados) setAviso({ tipo: 'ok', texto: `ZIP aberto. ${ignorados} arquivo(s) de dentro que não são TXT, ZPL ou PDF foram ignorados.` });
     setPedidos(lista);
@@ -465,7 +496,7 @@ export default function EtiquetaSimplificada() {
   const atual = pedidos[indice];
   const exportaveis = (lista: Pedido[]): Exportavel[] => lista.flatMap((p) => p.resultado ? [{ numero: p.numero, resultado: p.resultado, sku: p.sku, controle: p.controle, identidade: p.identidade, extras: paginasExtras(p.controle, p.sku, p.lista) }] : []);
   // A Packing List da TikTok e a DANFE do Mercado Livre já vêm em pé; a lista da Shopee vem deitada.
-  const listaGirada = useMemo(() => (atual ? (lojaDe(atual) !== 'shopee' ? atual.lista : rotate270(atual.lista)) : null), [atual?.lista]);
+  const listaGirada = useMemo(() => (atual ? (lojaDe(atual) !== 'shopee' || atual.declaracao ? atual.lista : rotate270(atual.lista)) : null), [atual?.lista]);
   const doMl = !!atual && lojaDe(atual) === 'mercadolivre';
   const lojasDoLote = new Set(pedidos.map(lojaDe));
   const lojaDoLote = lojasDoLote.size === 1 ? [...lojasDoLote][0] : null; // lote misto: sem cor de loja
@@ -662,7 +693,7 @@ export default function EtiquetaSimplificada() {
         <section className="rounded-lg border border-marca-borda bg-surface">
           <nav className="flex flex-wrap border-b border-marca-borda bg-marca-lilas">
             {ABAS.map(([k, t]) => (
-              <button key={k} className={`px-4 py-2 text-sm font-semibold ${aba === k ? 'border-b-2 border-marca-roxo bg-surface text-marca-roxo' : 'text-marca-suave hover:text-marca-escuro'}`} onClick={() => setAba(k)}>{k === 'lista' && doMl ? 'DANFE original' : t}</button>
+              <button key={k} className={`px-4 py-2 text-sm font-semibold ${aba === k ? 'border-b-2 border-marca-roxo bg-surface text-marca-roxo' : 'text-marca-suave hover:text-marca-escuro'}`} onClick={() => setAba(k)}>{k === 'lista' && doMl ? 'DANFE original' : k === 'lista' && atual?.declaracao ? 'Declaração (PDF)' : t}</button>
             ))}
           </nav>
           <div className="p-4">
