@@ -55,10 +55,10 @@ const LOJAS: { id: LojaAba; nome: string; logo: string; logoClaro?: string; emBr
 ];
 const ABA_DA_LOJA: Record<Loja, LojaAba> = { shopee: 'shopee', tiktok: 'tiktok', mercadolivre: 'mercado-livre' };
 const DICAS: Record<LojaAba | 'misto', [string, string]> = {
-  shopee: ['Abra o ZIP, TXT ou ZPL da Shopee', 'Use "Etiqueta de Envio e Lista de Empacotamento" para sair com SKU. O ZIP baixado abre direto.'],
-  'mercado-livre': ['Abra o ZIP do Mercado Livre', 'O ZIP baixado já traz o TXT e o Controle.pdf (de onde vêm o SKU, a quantidade e a variação). Também dá para abrir os dois arquivos juntos.'],
-  tiktok: ['Abra o TXT do TikTok Shop', 'Use "Shipping label + Packing slip" do Seller Center.'],
-  misto: ['Abra o ZIP, TXT ou ZPL dos pedidos', 'Shopee, TikTok Shop e Mercado Livre — inclusive juntos, ou vários ZIPs num só.'],
+  shopee: ['Abra o arquivo da Shopee', 'Use "Etiqueta de Envio e Lista de Empacotamento" para sair com SKU. O ZIP baixado abre direto.'],
+  'mercado-livre': ['Abra o arquivo do Mercado Livre', 'O ZIP baixado já traz o TXT e o Controle.pdf (de onde vêm o SKU, a quantidade e a variação). Também dá para abrir os dois arquivos juntos.'],
+  tiktok: ['Abra o arquivo do TikTok Shop', 'Use "Shipping label + Packing slip" do Seller Center.'],
+  misto: ['Abra os arquivos dos pedidos', 'Shopee, TikTok Shop e Mercado Livre — inclusive juntos, ou vários ZIPs num só.'],
 };
 
 /** Opções em pílulas (como os Ajustes do desktop). */
@@ -633,11 +633,7 @@ export default function EtiquetaSimplificada() {
   // Cor de destaque: a da loja do lote (lote misto: neutro); sem lote, a da aba escolhida.
   const lojaDestaque = pedidos.length ? (lojaDoLote ? ABA_DA_LOJA[lojaDoLote] : 'nenhuma') : lojaEscolhida;
   const contagemLoja = (id: LojaAba) => pedidos.filter((p) => ABA_DA_LOJA[lojaDe(p)] === id).length;
-  const [tituloArea, dicaArea] = DICAS[pedidos.length ? (lojaDoLote ? ABA_DA_LOJA[lojaDoLote] : 'misto') : lojaEscolhida];
-  const resumoAjustes = [
-    orientacao === 'horizontal-rolo' ? 'Girado 10×15' : orientacao === 'vertical' ? 'Vertical' : 'Horizontal', `${dpi} DPI`,
-    gerarResumo ? 'com resumo' : 'sem resumo', numerar ? 'numeradas' : 'sem número', agrupada ? 'agrupada por SKU e tamanho' : 'ordem do arquivo',
-  ].join(' · ');
+  const [tituloArea] = DICAS[pedidos.length ? (lojaDoLote ? ABA_DA_LOJA[lojaDoLote] : 'misto') : lojaEscolhida];
 
   return (
     <div
@@ -689,10 +685,8 @@ export default function EtiquetaSimplificada() {
             <div className="p-4">
               <div className={`flex flex-col items-center justify-center rounded-lg border-2 border-dashed px-4 py-10 text-center transition ${arrastando ? 'border-marca-rosa bg-marca-fundo' : 'border-marca-borda'}`}>
                 <p className="text-lg font-bold">{tituloArea}</p>
-                <p className="mb-5 mt-1 text-sm text-marca-suave">{dicaArea}</p>
+                <div className="mb-5" />
                 <button className="botao-principal px-6 py-3 text-base" disabled={ocupado} onClick={() => entrada.current?.click()}>⤒  Escolher arquivos</button>
-                <p className="mt-4 text-xs text-marca-suave">Um ou vários arquivos de uma vez, ZIP também (pode arrastar aqui) • até {LIMITE_PEDIDOS} pedidos</p>
-                <p className="mt-1 text-xs text-marca-suave">O arquivo é lido no seu navegador; nada é enviado para servidores (exceto se você usar o PrintNode).</p>
               </div>
             </div>
           ) : (
@@ -717,7 +711,7 @@ export default function EtiquetaSimplificada() {
           <button type="button" aria-expanded={ajustesAbertos} onClick={() => setAjustesAbertos((v) => !v)}
             className="flex w-full items-center gap-3 px-4 py-3 text-left text-sm">
             <span className="font-bold">☰  Ajustes</span>
-            <span className="flex-1 truncate text-marca-suave">{resumoAjustes}</span>
+            <span className="flex-1" />
             <span className="text-marca-suave">{ajustesAbertos ? '▴' : '▾'}</span>
           </button>
           {ajustesAbertos && (
@@ -855,8 +849,6 @@ function TabelaLote({ pedidos, ocupado, indice, escolher, alternar, abrirPedido,
     return (
       <button onClick={abrirArquivo} className={`flex w-full flex-col items-center justify-center rounded-lg border-2 border-dashed px-6 py-16 text-center ${arrastando ? 'border-marca-rosa bg-marca-lilas' : 'border-marca-borda'}`}>
         <span className="text-lg font-semibold text-marca-escuro">Arraste aqui o ZIP ou o TXT/ZPL original da Shopee, da TikTok Shop ou do Mercado Livre</span>
-        <span className="mt-1 text-sm text-marca-suave">ou clique para escolher • Shopee: "Etiqueta de Envio e Lista de Empacotamento" • TikTok: "Shipping label + Packing slip" • Mercado Livre: o ZIP (ou o TXT e o Controle.pdf juntos) • até 100 pedidos / 25 MB</span>
-        <span className="mt-3 text-xs text-marca-suave">O arquivo é lido no seu navegador; nada é enviado para servidores (exceto se você usar o PrintNode).</span>
       </button>
     );
   return (
