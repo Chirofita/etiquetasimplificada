@@ -94,6 +94,16 @@ export function lerDanfe(etiqueta: Comando[]) {
 export const eDanfe = (etiqueta: Comando[]) => campos(etiqueta).some((c) => c.includes('DANFE') || c.includes('Chave de acesso'));
 
 /** Pedidos do arquivo, na ordem do arquivo. Cada envio é ligado à sua DANFE pelo número da NF (não pela ordem). */
+/** Primeiro nome sem acento e em minúsculas ("Ana Paula França" e "Ana Paula Franca" dão "ana"). */
+const primeiroNome = (nome: string) =>
+  (nome.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().match(/[a-z0-9]+/) ?? [''])[0];
+
+/** Destinatário da DANFE ("DESTINATARIO: Nome"); vazio se o campo não existir. */
+function destinatarioDanfe(etiqueta: Comando[]) {
+  const campo = campos(etiqueta).find((c) => /^DESTINAT[AÁ]RIO:\s*\S/i.test(c.trim()));
+  return campo ? campo.replace(/^[^:]*:\s*/, '').trim() : '';
+}
+
 export function lerArquivo(texto: string): PedidoMl[] {
   const etiquetas = rotulos(texto);
   if (!etiquetas.length) throw new Error('Nenhuma etiqueta encontrada no arquivo do Mercado Livre.');
@@ -108,6 +118,21 @@ export function lerArquivo(texto: string): PedidoMl[] {
     if (danfe) dados.chave = lerDanfe(danfe).chave;
     return { envio, danfe, dados };
   });
+  // Alguns envios (ex.: transportadoras Jet/Imile) vêm sem o campo "NF:". Nesses, a DANFE ligada é a que vem logo
+  // depois do envio no arquivo, desde que ainda não tenha par e o primeiro nome do destinatário confira.
+  for (const pedido of pedidos) {
+    if (pedido.dados.nf) continue;
+    const proxima = etiquetas[etiquetas.indexOf(pedido.envio) + 1];
+    if (!proxima || !eDanfe(proxima)) continue;
+    const { nf, chave } = lerDanfe(proxima);
+    if (!nf || danfes.get(nf) !== proxima) continue;
+    const nomeEnvio = primeiroNome(pedido.dados.destinatario), nomeDanfe = primeiroNome(destinatarioDanfe(proxima));
+    if (nomeEnvio && nomeDanfe && nomeEnvio !== nomeDanfe) continue;
+    danfes.delete(nf);
+    pedido.danfe = proxima;
+    pedido.dados.nf = nf;
+    pedido.dados.chave = chave;
+  }
   if (danfes.size)
     throw new Error(`${danfes.size} DANFE(s) sem etiqueta de envio correspondente (NF ${[...danfes.keys()].join(', ')}). Confira o arquivo.`);
   return pedidos;
