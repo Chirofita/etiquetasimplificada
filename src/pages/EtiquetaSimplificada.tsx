@@ -242,8 +242,18 @@ export default function EtiquetaSimplificada() {
    * aos pedidos do lote aberto que estavam sem venda. ZIP (o baixado da loja, ou vários ZIPs num só) abre direto: os
    * arquivos de dentro entram como se tivessem sido escolhidos. */
   async function abrir(escolhidos: File[]) {
-    if (ocupado || !escolhidos.length) return;
-    setAviso(null);
+    if (!escolhidos.length) return;
+    if (ocupado) return setAviso({ tipo: 'erro', texto: 'Ainda processando o lote anterior. Aguarde terminar e abra o arquivo de novo.' });
+    try {
+      await abrirArquivos(escolhidos);
+    } catch (e) {
+      console.error(e);
+      setAviso({ tipo: 'erro', texto: `Não foi possível abrir o arquivo: ${(e as Error)?.message ?? e}` });
+    }
+  }
+
+  async function abrirArquivos(escolhidos: File[]) {
+    setAviso({ tipo: 'ok', texto: `Lendo ${escolhidos.length} arquivo(s)…` });
     const { arquivos: abertos, recusados, ignorados } = await abrirZips(escolhidos);
     const origem = new Map(abertos.map((a) => [a.arquivo, a.origem]));
     const arquivos = abertos.map((a) => a.arquivo);
@@ -402,6 +412,7 @@ export default function EtiquetaSimplificada() {
     if (paginasSemDeclaracao) avisos.push(`Declaração de conteúdo: ${paginasSemDeclaracao} página(s) sem título ou sem código de rastreamento foram ignoradas. Confira se algum pedido ficou sem declaração.`);
     if (avisos.length) setAviso({ tipo: 'erro', texto: avisos.join('\n\n') });
     else if (ignorados) setAviso({ tipo: 'ok', texto: `ZIP aberto. ${ignorados} arquivo(s) de dentro que não são TXT, ZPL ou PDF foram ignorados.` });
+    else setAviso(null);
     setPedidos(lista);
     setFiltro(''); setSalvos(new Set()); setSemNumero(0);
     ref.current = lista;
