@@ -339,7 +339,7 @@ async function processarChecklist(p: Pedido, cfg: Configuracao): Promise<Partial
   if (!controle) {
     const [resumo, skuLista] = resumoDoChecklist(dados);
     controle = {
-      pedido: dados.id, destinatario: '', resumo, loja: 'shopee', par: situacao,
+      pedido: dados.id, destinatario: dados.destinatario ?? '', resumo, loja: 'shopee', par: situacao,
       aviso: situacao === 'confirmado' ? '' : 'O ID do pedido da etiqueta foi lido com pequenas diferenças do checklist: confira o ID impresso e clique em Conferido (F2).',
     };
     sku = sku || skuLista;

@@ -104,6 +104,8 @@ export interface EtiquetaPdf {
   colunas: number;
   /** Produtos do "Checklist de carregamento" impresso embaixo da etiqueta (PDF com etiqueta + checklist), se houver. */
   itens?: ItemDeclaracao[];
+  /** Nome impresso logo abaixo de "DESTINATÁRIO" (vazio se não legível). */
+  destinatario?: string;
 }
 
 /** O PDF é o de etiquetas de envio da Shopee (Central do Vendedor): DESTINATÁRIO, REMETENTE e DANFE SIMPLIFICADO. */
@@ -164,8 +166,11 @@ export function etiquetasDasPaginas(paginas: PaginaPdf[]): { etiquetas: Etiqueta
           ignoradas++;
           continue;
         }
+        const rotulo = aqui.find((i) => normal(i[3]) === 'DESTINATARIO' && Math.abs(i[1] - yRotulo) < 30)!;
+        const destinatario = bloco.filter((i) => i[1] < rotulo[1] - 1 && normal(i[3]) !== 'DESTINATARIO')
+          .sort((a, b) => b[1] - a[1] || a[0] - b[0])[0]?.[3]?.trim() ?? '';
         const itens = corte ? itensDoChecklist(aqui.filter((i) => i[1] < base)) : undefined;
-        etiquetas.push({ id, rastreio, pagina: n + 1, topo, base, coluna, colunas, ...(itens?.length ? { itens } : {}) });
+        etiquetas.push({ id, rastreio, pagina: n + 1, topo, base, coluna, colunas, destinatario, ...(itens?.length ? { itens } : {}) });
       }
     });
   });

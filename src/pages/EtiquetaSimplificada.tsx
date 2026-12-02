@@ -380,8 +380,8 @@ export default function EtiquetaSimplificada() {
         if (r.semPlanilha.length) recusados.push(`Etiqueta(s) sem pedido na planilha: ${r.semPlanilha.join(', ')}.`);
         if (r.rastreioDiferente.length) recusados.push(`Rastreio da etiqueta diferente da planilha (não ligados): ${r.rastreioDiferente.join(', ')}.`);
       }
-      const dadosDe = new Map<EtiquetaPdf, Checklist>(r.pares.map((x) => [x.etiqueta, x.dados]));
-      for (const e of todas) if (e.itens) dadosDe.set(e, { id: e.id, pacote: '', itens: e.itens, pagina: e.pagina, rastreio: e.rastreio });
+      const dadosDe = new Map<EtiquetaPdf, Checklist>(r.pares.map((x) => [x.etiqueta, { ...x.dados, destinatario: x.etiqueta.destinatario }]));
+      for (const e of todas) if (e.itens) dadosDe.set(e, { id: e.id, pacote: '', itens: e.itens, pagina: e.pagina, rastreio: e.rastreio, destinatario: e.destinatario });
       const pares: { envio: Gray; dados: Checklist; rastreio: string }[] = [];
       for (const e of todas) {
         const dados = dadosDe.get(e);
