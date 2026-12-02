@@ -1,7 +1,33 @@
-import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { etiquetasDasPaginas, itensDoProductInfo, lerPlanilhaShopee, parear } from '@/lib/etiqueta/shopee-planilha';
 import type { PaginaPdf } from '@/lib/etiqueta/mercadolivre';
+import { crc32 } from '@/lib/etiqueta/zip';
+
+/** ZIP sem compressão (método 0) com os arquivos dados: o bastante para montar um XLSX de teste. */
+function zipar(arquivos: Record<string, string>): Uint8Array {
+  const enc = new TextEncoder();
+  const partes: Uint8Array[] = [], central: Uint8Array[] = [];
+  let pos = 0;
+  for (const [nome, texto] of Object.entries(arquivos)) {
+    const n = enc.encode(nome), d = enc.encode(texto), crc = crc32(d);
+    const loc = new DataView(new ArrayBuffer(30));
+    loc.setUint32(0, 0x04034b50, true); loc.setUint16(4, 20, true); loc.setUint32(14, crc, true); loc.setUint32(18, d.length, true); loc.setUint32(22, d.length, true); loc.setUint16(26, n.length, true);
+    const cen = new DataView(new ArrayBuffer(46));
+    cen.setUint32(0, 0x02014b50, true); cen.setUint16(4, 20, true); cen.setUint16(6, 20, true); cen.setUint32(16, crc, true); cen.setUint32(20, d.length, true); cen.setUint32(24, d.length, true); cen.setUint16(28, n.length, true); cen.setUint32(42, pos, true);
+    partes.push(new Uint8Array(loc.buffer), n, d);
+    central.push(new Uint8Array(cen.buffer), n);
+    pos += 30 + n.length + d.length;
+  }
+  const dir = central.reduce((a, b) => a + b.length, 0);
+  const fim = new DataView(new ArrayBuffer(22));
+  fim.setUint32(0, 0x06054b50, true); fim.setUint16(8, Object.keys(arquivos).length, true); fim.setUint16(10, Object.keys(arquivos).length, true); fim.setUint32(12, dir, true); fim.setUint32(16, pos, true);
+  return new Uint8Array([...partes, ...central, new Uint8Array(fim.buffer)].flatMap((u) => [...u]));
+}
+
+const XLSX = zipar({
+  'xl/sharedStrings.xml': '<sst><si><t>tracking_number</t></si><si><t>order_sn</t></si><si><t>product_info</t></si><si><t>BR265410460262R</t></si><si><t>261201R1DSVWP9</t></si><si><t xml:space="preserve">[1] Product Name:Vestido; Variation Name:Azul,M; Price: R$ 64.90; Quantity: 1; SKU Reference No.: 41149-M; Parent SKU Reference No.: 41149; </t></si></sst>',
+  'xl/worksheets/sheet2.xml': '<worksheet><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c><c r="C1" t="s"><v>2</v></c></row><row r="2"><c r="A2" t="s"><v>3</v></c><c r="B2" t="s"><v>4</v></c><c r="C2" t="s"><v>5</v></c></row></sheetData></worksheet>',
+});
 
 describe('itensDoProductInfo', () => {
   it('lê SKU, variação e quantidade de vários produtos', () => {
@@ -22,7 +48,7 @@ describe('etiquetasDasPaginas', () => {
     expect(r.etiquetas[0].topo).toBeGreaterThan(r.etiquetas[0].base);
   });
   it('parear liga pelo ID e recusa rastreio diferente', () => {
-    const et = [{ id: '261201R1DSVWP9', rastreio: 'BR1', pagina: 1, topo: 842, base: 421 }, { id: '261202RN10Y826', rastreio: 'BR2', pagina: 1, topo: 421, base: 0 }];
+    const et = [{ id: '261201R1DSVWP9', rastreio: 'BR1', pagina: 1, topo: 842, base: 421, coluna: 0, colunas: 1 }, { id: '261202RN10Y826', rastreio: 'BR2', pagina: 1, topo: 421, base: 0, coluna: 0, colunas: 1 }];
     const pl = [{ id: '261201R1DSVWP9', pacote: '', itens: [], pagina: 0, rastreio: 'BR1' }, { id: '261202RN10Y826', pacote: '', itens: [], pagina: 0, rastreio: 'BRX' }];
     const r = parear(et, pl);
     expect(r.pares.length).toBe(1);
@@ -31,9 +57,9 @@ describe('etiquetasDasPaginas', () => {
 });
 
 describe('lerPlanilhaShopee', () => {
-  it('lê a planilha real', async () => {
-    const r = await lerPlanilhaShopee(new Uint8Array(readFileSync('/home/claude/fx/planilha.xlsx')));
-    expect(r!.map((c) => [c.id, c.rastreio, c.itens[0].sku])).toEqual([['261201R1DSVWP9', 'BR265410460262R', '41149-M'], ['261202RN10Y826', 'BR268455907271P', '41149-G']]);
+  it('lê ID, rastreio e produtos', async () => {
+    const r = await lerPlanilhaShopee(XLSX);
+    expect(r!.map((c) => [c.id, c.rastreio, c.itens[0].sku, c.itens[0].variacao])).toEqual([['261201R1DSVWP9', 'BR265410460262R', '41149-M', 'Azul,M']]);
   });
   it('recusa XLSX que não é a planilha', async () => {
     expect(await lerPlanilhaShopee(new Uint8Array([1, 2, 3]))).toBeNull();
