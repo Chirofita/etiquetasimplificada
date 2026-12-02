@@ -99,6 +99,11 @@ export interface EtiquetaPdf {
   /** Faixa da página (coordenadas do PDF, origem embaixo) onde a etiqueta está. */
   topo: number;
   base: number;
+  /** Coluna da página (0 = esquerda): há PDFs com duas etiquetas lado a lado. */
+  coluna: number;
+  colunas: number;
+  /** Produtos do "Checklist de carregamento" impresso embaixo da etiqueta (PDF com etiqueta + checklist), se houver. */
+  itens?: ItemDeclaracao[];
 }
 
 /** O PDF é o de etiquetas de envio da Shopee (Central do Vendedor): DESTINATÁRIO, REMETENTE e DANFE SIMPLIFICADO. */
@@ -107,27 +112,61 @@ export function eEtiquetasPdf(paginas: PaginaPdf[]) {
   return texto.includes('DESTINATARIO') && texto.includes('REMETENTE') && texto.includes('DANFE SIMPLIFICADO');
 }
 
-/** Etiquetas do PDF, na ordem: cada "Pedido:" fica numa metade da página (a de cima ou a de baixo); o ID e o rastreio
- * são os textos dessa metade. Etiqueta sem ID ou sem rastreio legível é ignorada (contada em `ignoradas`). */
+type Item = PaginaPdf['itens'][number];
+
+/** Produtos da tabela do checklist (cabeçalho Produto / SKU / Variação / Quantidade) entre as alturas dadas. */
+function itensDoChecklist(itens: Item[]): ItemDeclaracao[] | undefined {
+  const cab = itens.filter((i) => normal(i[3]) === 'PRODUTO').sort((a, b) => b[1] - a[1])[0];
+  if (!cab) return undefined;
+  const coluna = (nome: string) => itens.find((i) => normal(i[3]) === nome && Math.abs(i[1] - cab[1]) < 2)?.[0];
+  const xSku = coluna('SKU'), xVar = coluna('VARIACAO'), xQtd = coluna('QUANTIDADE');
+  if (xSku === undefined || xVar === undefined || xQtd === undefined) return undefined;
+  const corpo = itens.filter((i) => i[1] < cab[1] - 1);
+  const linhas = corpo.filter((i) => /^\d+$/.test(i[3]) && i[0] < cab[0] - 10).sort((a, b) => b[1] - a[1]);
+  return linhas.map((l, k) => {
+    const de = l[1] + 3, ate = k + 1 < linhas.length ? linhas[k + 1][1] + 3 : -Infinity;
+    const bloco = corpo.filter((i) => i[1] <= de && i[1] > ate);
+    const texto = (x0: number, x1: number) =>
+      bloco.filter((i) => i[0] >= x0 - 3 && i[0] < x1 - 3).sort((a, b) => b[1] - a[1] || a[0] - b[0]).map((i) => i[3]).join(' ').trim();
+    return { descricao: texto(cab[0], xSku), sku: texto(xSku, xVar), variacao: texto(xVar, xQtd), quantidade: texto(xQtd, Infinity) || '1' };
+  }).filter((i) => i.sku || i.descricao);
+}
+
+/** Etiquetas do PDF, na ordem (linha a linha, da esquerda para a direita): cada "DESTINATÁRIO" abre uma etiqueta; o ID
+ * ("Pedido:") e o rastreio são os textos dela. Se a etiqueta traz o checklist de carregamento embaixo (linha "Corte
+ * aqui"), os produtos vêm dele. Etiqueta sem ID ou sem rastreio legível é ignorada (contada em `ignoradas`). */
 export function etiquetasDasPaginas(paginas: PaginaPdf[]): { etiquetas: EtiquetaPdf[]; ignoradas: number } {
   const etiquetas: EtiquetaPdf[] = [];
   let ignoradas = 0;
   paginas.forEach((pagina, n) => {
     const altura = pagina.altura ?? 842;
-    const rotulos = pagina.itens.filter((i) => normal(i[3]) === 'DESTINATARIO').sort((a, b) => b[1] - a[1]);
-    rotulos.forEach((dest, k) => {
-      // A etiqueta vai do seu "DESTINATÁRIO" (logo abaixo do topo) até o "DESTINATÁRIO" seguinte (ou o pé da página).
-      const topo = Math.min(altura, dest[1] + 12);
-      const base = k + 1 < rotulos.length ? rotulos[k + 1][1] + 12 : 0;
-      const bloco = pagina.itens.filter((i) => i[1] < topo && i[1] >= base);
-      const linhaPedido = bloco.find((i) => normal(i[3]) === 'PEDIDO:');
-      const id = bloco.find((i) => ID_PEDIDO.test(i[3].toUpperCase()) && (!linhaPedido || Math.abs(i[1] - linhaPedido[1]) < 3))?.[3].toUpperCase();
-      const rastreio = bloco.find((i) => RASTREIO.test(i[3].toUpperCase()))?.[3].toUpperCase();
-      if (!id || !rastreio) {
-        ignoradas++;
-        return;
+    const rotulos = pagina.itens.filter((i) => normal(i[3]) === 'DESTINATARIO');
+    // Colunas: posições x distintas dos rótulos (a página se divide em partes iguais).
+    const xs: number[] = [];
+    for (const r of [...rotulos].sort((a, b) => a[0] - b[0])) if (!xs.some((x) => Math.abs(x - r[0]) < pagina.largura / 4)) xs.push(r[0]);
+    const colunas = Math.max(1, xs.length), larguraColuna = pagina.largura / colunas;
+    const colunaDe = (x: number) => Math.min(colunas - 1, Math.max(0, Math.floor(x / larguraColuna)));
+    // Linhas: alturas distintas dos rótulos, de cima para baixo.
+    const ys: number[] = [];
+    for (const r of [...rotulos].sort((a, b) => b[1] - a[1])) if (!ys.some((y) => Math.abs(y - r[1]) < 30)) ys.push(r[1]);
+    ys.forEach((yRotulo, linha) => {
+      const topo = Math.min(altura, yRotulo + 12), limite = linha + 1 < ys.length ? ys[linha + 1] + 12 : 0;
+      for (let coluna = 0; coluna < colunas; coluna++) {
+        const aqui = pagina.itens.filter((i) => colunaDe(i[0]) === coluna && i[1] < topo && i[1] >= limite);
+        if (!aqui.some((i) => normal(i[3]) === 'DESTINATARIO' && Math.abs(i[1] - yRotulo) < 30)) continue;
+        const corte = aqui.find((i) => normal(i[3]).startsWith('CORTE AQUI'));
+        const base = corte ? corte[1] + 9 : limite;
+        const bloco = aqui.filter((i) => i[1] >= base);
+        const linhaPedido = bloco.find((i) => normal(i[3]) === 'PEDIDO:');
+        const id = bloco.find((i) => ID_PEDIDO.test(i[3].toUpperCase()) && (!linhaPedido || Math.abs(i[1] - linhaPedido[1]) < 3))?.[3].toUpperCase();
+        const rastreio = bloco.find((i) => RASTREIO.test(i[3].toUpperCase()))?.[3].toUpperCase();
+        if (!id || !rastreio) {
+          ignoradas++;
+          continue;
+        }
+        const itens = corte ? itensDoChecklist(aqui.filter((i) => i[1] < base)) : undefined;
+        etiquetas.push({ id, rastreio, pagina: n + 1, topo, base, coluna, colunas, ...(itens?.length ? { itens } : {}) });
       }
-      etiquetas.push({ id, rastreio, pagina: n + 1, topo, base });
     });
   });
   return { etiquetas, ignoradas };
@@ -139,7 +178,8 @@ const LARGURA = 816, ALTURA = 1218, MARGEM_TOPO = 36;
  * layout vertical coloca o SKU): a largura da metade da página vira 816 pontos. */
 export async function desenharEtiquetaPdf(pdf: Uint8Array, e: EtiquetaPdf): Promise<Gray> {
   const faixa = await desenharFaixaDaPagina(pdf, e.pagina, e.topo, e.base, LARGURA * 2);
-  const util = crop(faixa, 0, 0, Math.min(LARGURA, faixa.w), Math.min(ALTURA - MARGEM_TOPO, faixa.h));
+  const x0 = Math.min(Math.round((faixa.w * e.coluna) / e.colunas), Math.max(0, faixa.w - 1));
+  const util = crop(faixa, x0, 0, Math.min(faixa.w, x0 + LARGURA), Math.min(ALTURA - MARGEM_TOPO, faixa.h));
   const tela = new Gray(LARGURA, ALTURA);
   tela.d.fill(255);
   paste(tela, util, 0, MARGEM_TOPO);

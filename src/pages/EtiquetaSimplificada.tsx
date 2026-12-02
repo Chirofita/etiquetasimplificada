@@ -351,18 +351,25 @@ export default function EtiquetaSimplificada() {
       }
     }
     if (etiquetasPdf.length) {
-      if (!planilha.length) recusados.push(`${etiquetasPdf.map((e) => e.arquivo).join(', ')}: faltou a planilha de pedidos (XLSX). Abra o XLSX junto com o PDF de etiquetas.`);
-      else {
-        const r = parear(etiquetasPdf.flatMap((e) => e.etiquetas), planilha);
+      // PDF com o checklist impresso embaixo de cada etiqueta: os produtos vêm dele. Sem checklist, vêm da planilha XLSX.
+      const todas = etiquetasPdf.flatMap((e) => e.etiquetas);
+      const sozinhas = todas.filter((e) => !e.itens);
+      if (sozinhas.length && !planilha.length) recusados.push(`${etiquetasPdf.map((e) => e.arquivo).join(', ')}: ${sozinhas.length} etiqueta(s) sem checklist de carregamento no PDF. Abra também a planilha de pedidos (XLSX).`);
+      const r = parear(sozinhas, planilha);
+      if (sozinhas.length && planilha.length) {
         if (r.semPlanilha.length) recusados.push(`Etiqueta(s) sem pedido na planilha: ${r.semPlanilha.join(', ')}.`);
         if (r.rastreioDiferente.length) recusados.push(`Rastreio da etiqueta diferente da planilha (não ligados): ${r.rastreioDiferente.join(', ')}.`);
-        const pares: { envio: Gray; dados: Checklist; rastreio: string }[] = [];
-        for (const { etiqueta, dados } of r.pares) {
-          const fonte = etiquetasPdf.find((e) => e.etiquetas.includes(etiqueta))!;
-          pares.push({ envio: await desenharEtiquetaPdf(fonte.pdf, etiqueta), dados, rastreio: etiqueta.rastreio });
-        }
-        for (const p of criarPedidosPlanilha(pares)) lista.push({ ...p, numero: lista.length + 1, arquivo: etiquetasPdf[0].arquivo });
       }
+      const dadosDe = new Map<EtiquetaPdf, Checklist>(r.pares.map((x) => [x.etiqueta, x.dados]));
+      for (const e of todas) if (e.itens) dadosDe.set(e, { id: e.id, pacote: '', itens: e.itens, pagina: e.pagina, rastreio: e.rastreio });
+      const pares: { envio: Gray; dados: Checklist; rastreio: string }[] = [];
+      for (const e of todas) {
+        const dados = dadosDe.get(e);
+        if (!dados) continue;
+        const fonte = etiquetasPdf.find((f) => f.etiquetas.includes(e))!;
+        pares.push({ envio: await desenharEtiquetaPdf(fonte.pdf, e), dados, rastreio: e.rastreio });
+      }
+      for (const p of criarPedidosPlanilha(pares)) lista.push({ ...p, numero: lista.length + 1, arquivo: etiquetasPdf[0].arquivo });
     }
     if (etiquetasSemId) recusados.push(`Etiquetas do PDF: ${etiquetasSemId} sem ID de pedido ou rastreio legível foram ignoradas.`);
     if (!lista.length)
