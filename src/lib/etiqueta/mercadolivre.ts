@@ -156,6 +156,7 @@ export interface VendaMl {
 /** Uma página do PDF: largura e os textos com posição [x, y, tamanho, texto] (como o pypdf os entrega no desktop). */
 export interface PaginaPdf {
   largura: number;
+  altura?: number;
   itens: [x: number, y: number, tamanho: number, texto: string, largura?: number][];
 }
 
@@ -270,7 +271,7 @@ export async function paginasDoPdf(dados: Uint8Array): Promise<PaginaPdf[]> {
         const [, , c, d, x, y] = item.transform;
         itens.push([x, y, Math.hypot(c, d), texto, item.width ?? 0]);
       }
-      paginas.push({ largura: pagina.view[2] - pagina.view[0], itens });
+      paginas.push({ largura: pagina.view[2] - pagina.view[0], altura: pagina.view[3] - pagina.view[1], itens });
     }
     return paginas;
   } finally {

@@ -61,7 +61,7 @@ export interface PedidoDeclaracao {
   recorte: Gray | null;
   /** Shopee, modelo "ZPL + Apenas a Lista de Empacotamento": o pedido do checklist (PDF) é achado pelo ID do pedido lido
    * na etiqueta; `recorte` é a lista desenhada. Sem isto, é o modelo com a declaração de conteúdo. */
-  checklist?: { candidatos: Checklist[]; dados: Checklist | null };
+  checklist?: { candidatos: Checklist[]; dados: Checklist | null; rastreio?: string };
 }
 
 export interface Configuracao {
@@ -99,6 +99,16 @@ export function criarPedidosChecklist(envios: Gray[], candidatos: Checklist[]): 
     numero: i + 1, envio, lista: new Gray(1, 1), selecionado: true, sku: '', top: 225, resultado: null, erro: 'Aguardando leitura',
     controle: null, identidade: null, situacao: 'Verificando…', loja: 'shopee', codigos: null,
     declaracao: { candidatas: [], dados: null, recorte: null, checklist: { candidatos, dados: null } },
+  }));
+}
+
+/** Shopee, modelo "planilha XLSX + etiquetas em PDF": cada etiqueta (já desenhada) chega com o pedido da planilha achado
+ * pelo ID e pelo rastreio impressos nela, então não há leitura de ID por OCR. */
+export function criarPedidosPlanilha(pares: { envio: Gray; dados: Checklist; rastreio: string }[]): Pedido[] {
+  return pares.map(({ envio, dados, rastreio }, i) => ({
+    numero: i + 1, envio, lista: new Gray(1, 1), selecionado: true, sku: '', top: 225, resultado: null, erro: 'Aguardando leitura',
+    controle: null, identidade: null, situacao: 'Verificando…', loja: 'shopee', codigos: null,
+    declaracao: { candidatas: [], dados: null, recorte: null, checklist: { candidatos: [dados], dados, rastreio } },
   }));
 }
 
@@ -289,8 +299,8 @@ async function lerIdDoEnvio(envio: Gray): Promise<{ id: string; leituras: Leitur
 
 /** Shopee com a lista de empacotamento em PDF: ID do pedido da etiqueta → pedido do checklist com o mesmo ID → dados exatos. */
 async function processarChecklist(p: Pedido, cfg: Configuracao): Promise<Partial<Pedido>> {
-  const identidade = p.identidade ?? (await identificar(p.envio));
   const decl = p.declaracao!, lista = decl.checklist!;
+  const identidade = p.identidade ?? (lista.rastreio ? await identificarMl(p.envio, lista.rastreio) : await identificar(p.envio));
   let dados = lista.dados, situacao = p.controle?.par ?? 'confirmado';
   if (!dados) {
     let lido: Awaited<ReturnType<typeof lerIdDoEnvio>>;

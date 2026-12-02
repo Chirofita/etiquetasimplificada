@@ -24,6 +24,8 @@ export interface Checklist {
   pacote: string;
   itens: ItemDeclaracao[];
   pagina: number;
+  /** Rastreio (só na planilha XLSX da Shopee, que o traz junto do ID do pedido). */
+  rastreio?: string;
 }
 
 const normal = (t: string) => t.normalize('NFKD').replace(/[̀-ͯ]/g, '').toUpperCase();

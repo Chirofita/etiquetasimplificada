@@ -2,9 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Gray, fromPngBlob, rotate270, toPngBlob } from '@/lib/etiqueta/imagem';
 import { gerarZpl, lerZpl } from '@/lib/etiqueta/zpl';
 import { ORIENTACOES, type Orientacao } from '@/lib/etiqueta/montagem';
-import { aprenderConferencia, criarPedidos, criarPedidosChecklist, criarPedidosEnvios, criarPedidosMl, ligarControle, type DeclaracaoPdf, lojaDe, montar, paginasExtras, processar, type Configuracao, type Loja, type Pedido } from '@/lib/etiqueta/lote';
+import { aprenderConferencia, criarPedidos, criarPedidosChecklist, criarPedidosEnvios, criarPedidosPlanilha, criarPedidosMl, ligarControle, type DeclaracaoPdf, lojaDe, montar, paginasExtras, processar, type Configuracao, type Loja, type Pedido } from '@/lib/etiqueta/lote';
 import { eArquivoMl, paginasDoPdf, vendasDasPaginas, type VendaMl } from '@/lib/etiqueta/mercadolivre';
 import { declaracoesDasPaginas, eDeclaracao } from '@/lib/etiqueta/declaracao';
+import { desenharEtiquetaPdf, eEtiquetasPdf, etiquetasDasPaginas, lerPlanilhaShopee, parear, type EtiquetaPdf } from '@/lib/etiqueta/shopee-planilha';
 import { checklistsDasPaginas, eChecklist, type Checklist } from '@/lib/etiqueta/checklist';
 import { eArquivoTiktok } from '@/lib/etiqueta/tiktok';
 import { identificar } from '@/lib/etiqueta/identidade';
@@ -254,6 +255,21 @@ export default function EtiquetaSimplificada() {
     // Shopee, modelo "ZPL + Apenas a Lista de Empacotamento": o PDF é o "Checklist de carregamento" (um bloco por pedido).
     const checklists: Checklist[] = [];
     let blocosSemId = 0;
+    // Shopee, modelo "planilha XLSX + etiquetas em PDF" (Central do Vendedor): pares exatos por ID do pedido e rastreio.
+    const ehXlsx = (f: File) => /\.xlsx$/i.test(f.name);
+    const planilha: Checklist[] = [];
+    const etiquetasPdf: { pdf: Uint8Array; etiquetas: EtiquetaPdf[]; arquivo: string }[] = [];
+    let etiquetasSemId = 0;
+    for (const f of arquivos.filter(ehXlsx)) {
+      try {
+        if (f.size > 25 * 1024 * 1024) throw new Error('limite de 25 MB por arquivo.');
+        const r = await lerPlanilhaShopee(new Uint8Array(await f.arrayBuffer()));
+        if (!r) throw new Error('não é a planilha de pedidos da Shopee (faltam as colunas order_sn, tracking_number e product_info).');
+        planilha.push(...r);
+      } catch (e) {
+        recusados.push(`${f.name}: ${(e as Error).message}`);
+      }
+    }
     for (const f of arquivos.filter(ehPdf)) {
       try {
         if (f.size > 25 * 1024 * 1024) throw new Error('limite de 25 MB por arquivo.');
@@ -264,7 +280,12 @@ export default function EtiquetaSimplificada() {
         } catch (e) {
           throw new Error(`Não foi possível ler o PDF (${(e as Error).message}).`);
         }
-        if (eDeclaracao(paginas)) {
+        if (eEtiquetasPdf(paginas)) {
+          const r = etiquetasDasPaginas(paginas);
+          if (!r.etiquetas.length) throw new Error('etiquetas sem ID de pedido ou rastreio legível.');
+          etiquetasPdf.push({ pdf: bytes, etiquetas: r.etiquetas, arquivo: f.name });
+          etiquetasSemId += r.ignoradas;
+        } else if (eDeclaracao(paginas)) {
           const r = declaracoesDasPaginas(paginas);
           if (!r.declaracoes.length) throw new Error('declaração de conteúdo sem código de rastreamento legível.');
           declaracoes.push(...r.declaracoes.map((d) => ({ ...d, pdf: bytes, arquivo: f.name })));
@@ -283,7 +304,7 @@ export default function EtiquetaSimplificada() {
       }
     }
     const nomePdf = pdfs.join(', ');
-    const textos = arquivos.filter((f) => !ehPdf(f));
+    const textos = arquivos.filter((f) => !ehPdf(f) && !ehXlsx(f));
     if (!textos.length && vendas && ref.current.some((p) => lojaDe(p) === 'mercadolivre')) {
       const { pedidos: novos, ligados } = ligarControle(ref.current, vendas, nomePdf);
       ref.current = novos;
@@ -329,6 +350,21 @@ export default function EtiquetaSimplificada() {
         recusados.push(`${f.name}: ${(e as Error).message}`);
       }
     }
+    if (etiquetasPdf.length) {
+      if (!planilha.length) recusados.push(`${etiquetasPdf.map((e) => e.arquivo).join(', ')}: faltou a planilha de pedidos (XLSX). Abra o XLSX junto com o PDF de etiquetas.`);
+      else {
+        const r = parear(etiquetasPdf.flatMap((e) => e.etiquetas), planilha);
+        if (r.semPlanilha.length) recusados.push(`Etiqueta(s) sem pedido na planilha: ${r.semPlanilha.join(', ')}.`);
+        if (r.rastreioDiferente.length) recusados.push(`Rastreio da etiqueta diferente da planilha (não ligados): ${r.rastreioDiferente.join(', ')}.`);
+        const pares: { envio: Gray; dados: Checklist; rastreio: string }[] = [];
+        for (const { etiqueta, dados } of r.pares) {
+          const fonte = etiquetasPdf.find((e) => e.etiquetas.includes(etiqueta))!;
+          pares.push({ envio: await desenharEtiquetaPdf(fonte.pdf, etiqueta), dados, rastreio: etiqueta.rastreio });
+        }
+        for (const p of criarPedidosPlanilha(pares)) lista.push({ ...p, numero: lista.length + 1, arquivo: etiquetasPdf[0].arquivo });
+      }
+    }
+    if (etiquetasSemId) recusados.push(`Etiquetas do PDF: ${etiquetasSemId} sem ID de pedido ou rastreio legível foram ignoradas.`);
     if (!lista.length)
       return setAviso({ tipo: 'erro', texto: recusados.length ? `Arquivo não suportado:\n${recusados.join('\n')}` : 'PDF lido, mas falta o TXT das etiquetas: selecione o TXT e o PDF juntos (ou abra o ZIP baixado).' });
     if (lista.length > LIMITE_PEDIDOS) return setAviso({ tipo: 'erro', texto: `${lista.length} pedidos: o limite é ${LIMITE_PEDIDOS} por vez. Abra menos arquivos.` });
@@ -569,7 +605,7 @@ export default function EtiquetaSimplificada() {
       </header>
 
       <main className="mx-auto w-full max-w-7xl flex-1 space-y-4 px-4 py-5 sm:px-6">
-        <input ref={entrada} type="file" multiple accept=".txt,.zpl,.pdf,.zip,text/plain,application/pdf,application/zip,application/x-zip-compressed" className="hidden" onChange={(e) => { abrir([...(e.target.files ?? [])]); e.target.value = ''; }} />
+        <input ref={entrada} type="file" multiple accept=".txt,.zpl,.pdf,.zip,.xlsx,text/plain,application/pdf,application/zip,application/x-zip-compressed" className="hidden" onChange={(e) => { abrir([...(e.target.files ?? [])]); e.target.value = ''; }} />
 
         {/* ================= Cartão central ================= */}
         <section className="mx-auto w-full max-w-[860px] overflow-hidden rounded-xl border border-marca-borda bg-surface">

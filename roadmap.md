@@ -39,3 +39,6 @@
 - [x] Fechar lote com confirmação, preservar histórico e renomear botões.
 - [x] Numeração segura em TXT/PDF/PrintNode e resumo dos Ajustes.
 - [x] Testes de regras e conferência no navegador (TXT de teste, downloads, histórico, temas e envio PrintNode simulado; impressão física não realizada).
+## Atualização 02/12 (2) — Shopee: planilha XLSX + etiquetas em PDF (Central do Vendedor)
+- Aceita o XLSX de pedidos (order_sn, tracking_number, product_info) junto com o PDF de etiquetas (duas por página).
+- Par exato por ID do pedido e rastreio impressos na etiqueta (sem OCR). Mesmo layout da etiqueta padrão, nas três orientações.
