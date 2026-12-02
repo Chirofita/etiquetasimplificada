@@ -207,8 +207,10 @@ export default function EtiquetaSimplificada() {
   async function processarLote(entradaLista: Pedido[], c: Configuracao) {
     const lista = [...entradaLista];
     setOcupado(true);
-    // Mercado Livre não usa OCR (os dados vêm do ZPL e do PDF): o leitor só carrega se houver Shopee ou TikTok.
-    if (lista.some((p) => lojaDe(p) !== 'mercadolivre')) {
+    // Só carrega o leitor de texto (OCR, que baixa arquivos grandes) se algum pedido precisar dele. Mercado Livre e os
+    // PDFs da Shopee (etiqueta + checklist) e do TikTok Shop (etiqueta + Packing List) já trazem os dados exatos do texto.
+    const precisaOcr = (p: Pedido) => lojaDe(p) !== 'mercadolivre' && !p.controle?.exato && !(p.declaracao?.checklist?.dados && p.declaracao.checklist.rastreio);
+    if (lista.some(precisaOcr)) {
       setProgresso({ feito: 0, total: lista.length, etapa: 'Carregando o leitor de texto (OCR)…' });
       try {
         await prepararOcr();
