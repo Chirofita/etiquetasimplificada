@@ -237,7 +237,7 @@ interface Pdfjs {
         view: number[];
         getTextContent(): Promise<{ items: ItemPdf[] }>;
         getViewport(o: { scale: number }): Viewport;
-        render(o: { canvasContext: unknown; viewport: Viewport; background?: string }): { promise: Promise<void> };
+        render(o: { canvasContext: unknown; viewport: Viewport; background?: string; intent?: string }): { promise: Promise<void> };
       }>;
     }>;
     destroy(): Promise<void>;
@@ -314,7 +314,10 @@ export async function desenharFaixaDaPagina(dados: Uint8Array, numero: number, y
       const ctx = canvas.getContext('2d') as CanvasRenderingContext2D;
       ctx.fillStyle = '#fff';
       ctx.fillRect(0, 0, w, h);
-      await pagina.render({ canvasContext: ctx, viewport: vista, background: '#fff' }).promise;
+      // intent 'print': o pdf.js desenha a página de uma vez, sem esperar o navegador entre um pedaço e outro (no modo
+      // de tela ele pausa a cada ~15 ms). Medido no PDF real da Central do Vendedor: 3 s -> 0,06-0,16 s por página,
+      // com o mesmo desenho ponto a ponto.
+      await pagina.render({ canvasContext: ctx, viewport: vista, background: '#fff', intent: 'print' }).promise;
       d = { numero, largura, w, h, inteira: fromImageData(ctx.getImageData(0, 0, w, h)), ponto: (y: number) => vista.convertToViewportPoint(0, y)[1] };
       aberto.ultima = d;
     }
