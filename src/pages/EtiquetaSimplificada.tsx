@@ -309,7 +309,7 @@ export default function EtiquetaSimplificada() {
           pdfs.push(f.name);
         }
       } catch (e) {
-        recusados.push(`${f.name}: ${(e as Error).message} Em PDF, só o Controle.pdf do Mercado Livre e, na Shopee, a declaração de conteúdo ou o checklist de carregamento são aceitos.`);
+        recusados.push(`${f.name}: ${(e as Error).message} Em PDF são aceitos: Controle.pdf do Mercado Livre; Shopee (declaração de conteúdo, checklist de carregamento ou etiquetas da Central do Vendedor); TikTok Shop (etiqueta + Packing List).`);
       }
     }
     const nomePdf = pdfs.join(', ');
