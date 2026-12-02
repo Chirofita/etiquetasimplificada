@@ -168,7 +168,7 @@ export async function abrirZips(escolhidos: File[]): Promise<{ arquivos: { arqui
     try {
       if (f.size > LIMITE_TOTAL) throw new Error('ZIP maior que 200 MB.');
       const r = await extrairZip(new Uint8Array(await f.arrayBuffer()), f.name);
-      if (!r.arquivos.length) throw new Error('nenhum TXT, ZPL, PDF ou XLSX dentro do ZIP.');
+      if (!r.arquivos.length) throw new Error('nenhum TXT, ZPL ou PDF dentro do ZIP.');
       for (const e of r.arquivos) arquivos.push({ arquivo: new File([e.dados as BlobPart], e.nome), origem: f.name });
       ignorados += r.ignorados;
     } catch (e) {
