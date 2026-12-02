@@ -1,8 +1,11 @@
 // Processamento do lote: para cada pedido, identidade (repetidas), SKU, dados de controle e montagem.
 // Shopee (Z64) e TikTok Shop (^GFA) — a loja é reconhecida pelo tamanho das imagens. Mercado Livre (ZPL de texto +
 // Controle.pdf): sem OCR, os dados vêm exatos do arquivo e do PDF.
-import { Gray, rotate270 } from './imagem';
+import { Gray, crop, rotate270 } from './imagem';
 import { aplicarSku, lerControle, lerSku, type Controle } from './controle';
+import { ampliar, ocr } from './ocr';
+import { extrairId, leiturasDoLado, linhasDoId, lerPorLetras, normalizarId, type Leitura } from './identificacao';
+import { acharPedido, desenharLista, resumoDoChecklist, type Checklist } from './checklist';
 import { identificar, identificarMl, type Identidade } from './identidade';
 import { juntar, type Orientacao } from './montagem';
 import type { Situacao } from './historico';
@@ -56,6 +59,9 @@ export interface PedidoDeclaracao {
   candidatas: DeclaracaoPdf[];
   dados: DeclaracaoPdf | null;
   recorte: Gray | null;
+  /** Shopee, modelo "ZPL + Apenas a Lista de Empacotamento": o pedido do checklist (PDF) é achado pelo ID do pedido lido
+   * na etiqueta; `recorte` é a lista desenhada. Sem isto, é o modelo com a declaração de conteúdo. */
+  checklist?: { candidatos: Checklist[]; dados: Checklist | null };
 }
 
 export interface Configuracao {
@@ -83,6 +89,16 @@ export function criarPedidosEnvios(envios: Gray[], candidatas: DeclaracaoPdf[]):
     numero: i + 1, envio, lista: new Gray(1, 1), selecionado: true, sku: '', top: 225, resultado: null, erro: 'Aguardando leitura',
     controle: null, identidade: null, situacao: 'Verificando…', loja: 'shopee', codigos: null,
     declaracao: { candidatas, dados: null, recorte: null },
+  }));
+}
+
+/** Shopee, modelo "Etiqueta de Envio ZPL + Apenas a Lista de Empacotamento": um pedido por etiqueta de envio do TXT. O
+ * pedido do checklist de cada um é achado no processamento, pelo ID do pedido impresso na etiqueta. */
+export function criarPedidosChecklist(envios: Gray[], candidatos: Checklist[]): Pedido[] {
+  return envios.map((envio, i) => ({
+    numero: i + 1, envio, lista: new Gray(1, 1), selecionado: true, sku: '', top: 225, resultado: null, erro: 'Aguardando leitura',
+    controle: null, identidade: null, situacao: 'Verificando…', loja: 'shopee', codigos: null,
+    declaracao: { candidatas: [], dados: null, recorte: null, checklist: { candidatos, dados: null } },
   }));
 }
 
@@ -120,7 +136,8 @@ export function montar(p: Pedido, cfg: Configuracao): Pick<Pedido, 'resultado' |
     if (p.declaracao) {
       // Shopee com a declaração em PDF: layout único no rolo 10x15 (envio girado, declaração e faixa).
       if (!p.declaracao.recorte) throw new Error('A declaração de conteúdo ainda não foi desenhada. Clique em Reprocessar.');
-      resultado = comporDeclaracao(p.envio, p.declaracao.recorte, controle?.resumo ?? '', p.sku);
+      resultado = comporDeclaracao(p.envio, p.declaracao.recorte, controle?.resumo ?? '', p.sku,
+        p.declaracao.checklist ? 'CONFIRA OS ITENS NA LISTA ACIMA' : undefined);
       if (controle) controle.listaExtra = false; // os bens estão na própria declaração impressa
     } else if (loja === 'mercadolivre') {
       // Mercado Livre: layout único no rolo 10x15 (a orientação escolhida não muda nada), como no desktop.
@@ -256,8 +273,59 @@ async function processarDeclaracao(p: Pedido, cfg: Configuracao): Promise<Partia
   return { ...mudancas, sku, ...montar({ ...p, ...mudancas, sku, controle }, cfg) };
 }
 
+/** ID do pedido impresso na etiqueta de envio (OCR do recorte fixo; depois, as letras aprendidas; por fim, a página toda). */
+async function lerIdDoEnvio(envio: Gray): Promise<{ id: string; leituras: Leitura[] }> {
+  if (envio.w !== layout.TAMANHO[0] || envio.h !== layout.TAMANHO[1]) throw new Error('Layout da etiqueta de envio não reconhecido.');
+  const linha = linhasDoId(envio, envio)[0];
+  let id = normalizarId((await ocr(ampliar(crop(envio, ...layout.RECORTE_ID_ENVIO), 2), 'id')).texto);
+  if (!id) id = lerPorLetras(linha);
+  if (!id) id = extrairId((await ocr(ampliar(envio, 1, 10), 'pagina')).linhas);
+  return { id, leituras: leiturasDoLado(id, linha) };
+}
+
+/** Shopee com a lista de empacotamento em PDF: ID do pedido da etiqueta → pedido do checklist com o mesmo ID → dados exatos. */
+async function processarChecklist(p: Pedido, cfg: Configuracao): Promise<Partial<Pedido>> {
+  const identidade = p.identidade ?? (await identificar(p.envio));
+  const decl = p.declaracao!, lista = decl.checklist!;
+  let dados = lista.dados, situacao = p.controle?.par ?? 'confirmado';
+  if (!dados) {
+    let lido: Awaited<ReturnType<typeof lerIdDoEnvio>>;
+    try {
+      lido = await lerIdDoEnvio(p.envio);
+    } catch (e) {
+      return { identidade, resultado: null, erro: (e as Error).message };
+    }
+    const achado = acharPedido(lido.id, lido.leituras, lista.candidatos);
+    if (!achado)
+      return {
+        identidade, resultado: null,
+        erro: lido.id
+          ? `Pedido ${lido.id} não encontrado no checklist de carregamento (PDF). Abra o PDF do mesmo lote (ou o ZIP inteiro).`
+          : 'Não consegui ler o ID do pedido nesta etiqueta para achar a lista de empacotamento. Digite o SKU e clique em Atualizar prévia.',
+      };
+    dados = lista.candidatos[achado.indice];
+    situacao = achado.situacao;
+  }
+  const recorte = decl.recorte ?? desenharLista(dados);
+  const declaracao = { ...decl, recorte, checklist: { ...lista, dados } };
+  let { controle, sku } = p;
+  if (!controle) {
+    const [resumo, skuLista] = resumoDoChecklist(dados);
+    controle = {
+      pedido: dados.id, destinatario: '', resumo, loja: 'shopee', par: situacao,
+      aviso: situacao === 'confirmado' ? '' : 'O ID do pedido da etiqueta foi lido com pequenas diferenças do checklist: confira o ID impresso e clique em Conferido (F2).',
+    };
+    sku = sku || skuLista;
+  }
+  const mudancas: Partial<Pedido> = { identidade, declaracao, lista: recorte };
+  if (!sku)
+    return { ...mudancas, sku: '', resultado: null, controle, erro: 'SKU não encontrado no checklist. Digite o SKU no campo SKU e clique em Atualizar prévia.' };
+  return { ...mudancas, sku, ...montar({ ...p, ...mudancas, sku, controle }, cfg) };
+}
+
 export async function processar(p: Pedido, cfg: Configuracao): Promise<Partial<Pedido>> {
   if (lojaDe(p) === 'mercadolivre') return processarMl(p, cfg);
+  if (p.declaracao?.checklist) return processarChecklist(p, cfg);
   if (p.declaracao) return processarDeclaracao(p, cfg);
   const mudancas: Partial<Pedido> = {};
   if (!p.identidade) {

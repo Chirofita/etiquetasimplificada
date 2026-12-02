@@ -1,3 +1,14 @@
+# Atualização 02/12
+- [x] Mercado Livre: envio sem o campo "NF:" (transportadoras Jet/Imile) liga à DANFE que vem logo depois, conferindo o
+      primeiro nome do destinatário (`mercadolivre.ts`, `lerArquivo`).
+- [x] Shopee "Etiqueta de Envio ZPL + Apenas a Lista de Empacotamento" (`checklist.ts`): o TXT só com os envios e o PDF
+      "Checklist de carregamento" (texto de verdade, 2 pedidos por página, sem rastreio). O par é pelo ID do pedido,
+      lido da etiqueta (OCR do recorte fixo, letras aprendidas) e comparado com o ID do PDF; ID inteiro igual =
+      confirmado, final de 5 caracteres igual ou troca típica do OCR = provável (pede Conferido), empate ou ausente =
+      não liga. Etiqueta 10x15 como a da declaração: envio girado, lista de itens desenhada e faixa com SKU.
+      Testado no navegador (Chromium) só a leitura do PDF, o desenho e a montagem com 1 lote real de 2 pedidos; falta
+      conferir o OCR do ID no app com um lote real.
+
 # Atualização 25/11 (trazida do desktop)
 - [x] Etapa 1: trava do reforço, dicionário de letras (importa o letras.json do desktop), pendências e Conferido (F2).
 - [x] Etapa 2: par envio/lista da Shopee pelo final do ID (5 últimos caracteres; letras do ID aprendidas pelo desenho;

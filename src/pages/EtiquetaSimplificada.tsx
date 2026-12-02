@@ -2,9 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Gray, fromPngBlob, rotate270, toPngBlob } from '@/lib/etiqueta/imagem';
 import { gerarZpl, lerZpl } from '@/lib/etiqueta/zpl';
 import { ORIENTACOES, type Orientacao } from '@/lib/etiqueta/montagem';
-import { aprenderConferencia, criarPedidos, criarPedidosEnvios, criarPedidosMl, ligarControle, type DeclaracaoPdf, lojaDe, montar, paginasExtras, processar, type Configuracao, type Loja, type Pedido } from '@/lib/etiqueta/lote';
+import { aprenderConferencia, criarPedidos, criarPedidosChecklist, criarPedidosEnvios, criarPedidosMl, ligarControle, type DeclaracaoPdf, lojaDe, montar, paginasExtras, processar, type Configuracao, type Loja, type Pedido } from '@/lib/etiqueta/lote';
 import { eArquivoMl, paginasDoPdf, vendasDasPaginas, type VendaMl } from '@/lib/etiqueta/mercadolivre';
 import { declaracoesDasPaginas, eDeclaracao } from '@/lib/etiqueta/declaracao';
+import { checklistsDasPaginas, eChecklist, type Checklist } from '@/lib/etiqueta/checklist';
 import { eArquivoTiktok } from '@/lib/etiqueta/tiktok';
 import { identificar } from '@/lib/etiqueta/identidade';
 import { abrirZips } from '@/lib/etiqueta/zip';
@@ -250,6 +251,9 @@ export default function EtiquetaSimplificada() {
     // PDF: o Controle.pdf do Mercado Livre ou a declaração de conteúdo da Shopee (modelo com a declaração em PDF).
     const declaracoes: DeclaracaoPdf[] = [];
     let paginasSemDeclaracao = 0;
+    // Shopee, modelo "ZPL + Apenas a Lista de Empacotamento": o PDF é o "Checklist de carregamento" (um bloco por pedido).
+    const checklists: Checklist[] = [];
+    let blocosSemId = 0;
     for (const f of arquivos.filter(ehPdf)) {
       try {
         if (f.size > 25 * 1024 * 1024) throw new Error('limite de 25 MB por arquivo.');
@@ -265,12 +269,17 @@ export default function EtiquetaSimplificada() {
           if (!r.declaracoes.length) throw new Error('declaração de conteúdo sem código de rastreamento legível.');
           declaracoes.push(...r.declaracoes.map((d) => ({ ...d, pdf: bytes, arquivo: f.name })));
           paginasSemDeclaracao += r.ignoradas;
+        } else if (eChecklist(paginas)) {
+          const r = checklistsDasPaginas(paginas);
+          if (!r.pedidos.length) throw new Error('checklist de carregamento sem ID de pedido legível.');
+          checklists.push(...r.pedidos);
+          blocosSemId += r.ignoradas;
         } else {
           vendas = [...(vendas ?? []), ...vendasDasPaginas(paginas)];
           pdfs.push(f.name);
         }
       } catch (e) {
-        recusados.push(`${f.name}: ${(e as Error).message} Em PDF, só o Controle.pdf do Mercado Livre e a declaração de conteúdo da Shopee são aceitos.`);
+        recusados.push(`${f.name}: ${(e as Error).message} Em PDF, só o Controle.pdf do Mercado Livre e, na Shopee, a declaração de conteúdo ou o checklist de carregamento são aceitos.`);
       }
     }
     const nomePdf = pdfs.join(', ');
@@ -299,14 +308,18 @@ export default function EtiquetaSimplificada() {
           // está na declaração; em qualquer outro caso, é o TXT de sempre (as duas imagens vêm em pé, 816 × 1218, então
           // o formato da imagem não separa os modelos).
           let soEnvios: Gray[] | null = null;
-          if (declaracoes.length) {
+          let soChecklist: Gray[] | null = null;
+          // Com o checklist de carregamento aberto junto, o TXT traz só as etiquetas de envio (o par é feito pelo ID do pedido).
+          if (checklists.length && !declaracoes.length) soChecklist = await lerZpl(texto, true, false);
+          else if (declaracoes.length) {
             const imagens = await lerZpl(texto, true, false);
             const conhecidos = new Set(declaracoes.map((d) => d.rastreio));
             const rastreios = await Promise.all(imagens.map(async (im) => (await identificar(im)).rastreio));
             if (rastreios.every((r) => r && conhecidos.has(r))) soEnvios = imagens;
           }
           try {
-            novos = soEnvios ? criarPedidosEnvios(soEnvios, declaracoes) : criarPedidos(await lerZpl(texto, true));
+            novos = soChecklist ? criarPedidosChecklist(soChecklist, checklists)
+              : soEnvios ? criarPedidosEnvios(soEnvios, declaracoes) : criarPedidos(await lerZpl(texto, true));
           } catch (e) {
             throw new Error(`${(e as Error).message} Se for o modelo "Etiqueta de Envio ZPL + Declaração de Conteúdo", abra o ZIP inteiro (ou o TXT e o PDF juntos).`);
           }
@@ -325,6 +338,7 @@ export default function EtiquetaSimplificada() {
     if (pedidosMl.length && !vendas) avisos.push('Mercado Livre: falta o Controle.pdf (é dele que vêm o SKU, a quantidade e a variação). Abra o PDF agora (só ele) ou abra o TXT e o PDF juntos.');
     else if (pedidosMl.some((p) => !p.ml!.venda))
       avisos.push(`Mercado Livre: ${pedidosMl.filter((p) => !p.ml!.venda).length} de ${pedidosMl.length} pedido(s) não estão no Controle.pdf aberto (PDF de outro lote?). Confira antes de imprimir.`);
+    if (blocosSemId) avisos.push(`Checklist de carregamento: ${blocosSemId} bloco(s) sem ID de pedido legível foram ignorados. Confira se algum pedido ficou sem lista.`);
     if (paginasSemDeclaracao) avisos.push(`Declaração de conteúdo: ${paginasSemDeclaracao} página(s) sem título ou sem código de rastreamento foram ignoradas. Confira se algum pedido ficou sem declaração.`);
     if (avisos.length) setAviso({ tipo: 'erro', texto: avisos.join('\n\n') });
     else if (ignorados) setAviso({ tipo: 'ok', texto: `ZIP aberto. ${ignorados} arquivo(s) de dentro que não são TXT, ZPL ou PDF foram ignorados.` });
@@ -703,7 +717,7 @@ export default function EtiquetaSimplificada() {
         <section className="rounded-lg border border-marca-borda bg-surface">
           <nav className="flex flex-wrap border-b border-marca-borda bg-marca-lilas">
             {ABAS.map(([k, t]) => (
-              <button key={k} className={`px-4 py-2 text-sm font-semibold ${aba === k ? 'border-b-2 border-marca-roxo bg-surface text-marca-roxo' : 'text-marca-suave hover:text-marca-escuro'}`} onClick={() => setAba(k)}>{k === 'lista' && doMl ? 'DANFE original' : k === 'lista' && atual?.declaracao ? 'Declaração (PDF)' : t}</button>
+              <button key={k} className={`px-4 py-2 text-sm font-semibold ${aba === k ? 'border-b-2 border-marca-roxo bg-surface text-marca-roxo' : 'text-marca-suave hover:text-marca-escuro'}`} onClick={() => setAba(k)}>{k === 'lista' && doMl ? 'DANFE original' : k === 'lista' && atual?.declaracao ? (atual.declaracao.checklist ? 'Lista (PDF)' : 'Declaração (PDF)') : t}</button>
             ))}
           </nav>
           <div className="p-4">
