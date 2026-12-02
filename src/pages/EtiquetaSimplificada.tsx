@@ -20,7 +20,7 @@ import { prepararOcr } from '@/lib/etiqueta/ocr';
 import { carregarConfig, enviar } from '@/lib/etiqueta/printnode';
 import { Previa } from '@/components/etiqueta/Previa';
 import { Historico } from '@/components/etiqueta/Historico';
-import { Visualizador, type FormatoVisualizador } from '@/components/etiqueta/Visualizador';
+import { Visualizador, imagemDoPedido, type FormatoVisualizador, type TipoEtiqueta } from '@/components/etiqueta/Visualizador';
 import { PrintNodeConfig } from '@/components/etiqueta/PrintNodeConfig';
 import { Button } from '@/components/ui/button';
 import { Moon, Sun, X } from 'lucide-react';
@@ -504,8 +504,9 @@ export default function EtiquetaSimplificada() {
     await atualizarSituacoes();
   }
 
-  async function exportar(items: Exportavel[], formato: 'txt' | 'pdf' | 'png', origem = arquivo) {
-    if (!(await permitir(items))) return;
+  async function exportar(items: Exportavel[], formato: 'txt' | 'pdf' | 'png', origem = arquivo, extracao = false) {
+    // Extração (Visualizador): a pessoa escolheu as etiquetas de propósito, então não pergunta por repetidas nem registra.
+    if (!extracao && !(await permitir(items))) return;
     const saida = prepararSaida(items, numerar && formato !== 'png');
     items = saida.ordenados;
     const soTiktok = items.every((i) => i.controle?.loja === 'tiktok');
@@ -533,7 +534,7 @@ export default function EtiquetaSimplificada() {
         extra = ` O resumo NÃO foi salvo: ${(e as Error).message}`;
       }
     }
-    await registrarItens(items, nome, origem);
+    if (!extracao) await registrarItens(items, nome, origem);
     setAviso({ tipo: 'ok', texto: `${items.length} etiqueta(s) exportadas em ${nome}.${extra}${formato === 'pdf' ? ' Imprima em tamanho real (100%).' : ''}` });
   }
 
@@ -572,14 +573,24 @@ export default function EtiquetaSimplificada() {
     else await exportar(items, formato, 'historico');
   }
 
-  /** Visualizador: TXT e PDF saem juntos num arquivo (como a reexportação do histórico); PNG sai um arquivo por etiqueta. */
-  async function exportarDoVisualizador(regs: RegistroEtiqueta[], formato: FormatoVisualizador) {
-    if (formato !== 'png') return reexportarHistorico(regs, formato);
-    for (const r of regs) {
-      const nome = (r.controle?.pedido || r.rastreio || `etiqueta-${r.original}`).replace(/[^\w.-]+/g, '_');
-      baixar(r.imagem, `etiqueta-${nome}.png`, 'image/png');
-      await new Promise((ok) => setTimeout(ok, 250)); // o navegador recusa downloads em rajada
+  /** Visualizador: extrai só os pedidos escolhidos. Simplificada = a etiqueta montada (com as páginas extras da lista, como
+   * na exportação normal); normal = a etiqueta de envio como veio no arquivo. PDF e TXT saem num arquivo só; PNG, um por etiqueta. */
+  async function extrairDoVisualizador(escolhidos: Pedido[], formato: FormatoVisualizador, tipo: TipoEtiqueta) {
+    const nomeDe = (p: Pedido) => (p.controle?.pedido || `etiqueta-${p.numero}`).replace(/[^\w.-]+/g, '_');
+    const base = semExtensao(arquivo || 'etiquetas');
+    if (formato === 'png') {
+      for (const p of escolhidos) {
+        const imagem = imagemDoPedido(p, tipo);
+        if (!imagem) continue;
+        baixar(await toPngBlob(imagem), `${tipo}-${nomeDe(p)}.png`, 'image/png');
+        await new Promise((ok) => setTimeout(ok, 250)); // o navegador recusa downloads em rajada
+      }
+      return;
     }
+    if (tipo === 'simplificada') return exportar(exportaveis(escolhidos), formato, arquivo, true);
+    const imagens = escolhidos.flatMap((p) => { const i = imagemDoPedido(p, 'normal'); return i ? [i] : []; });
+    if (formato === 'pdf') baixar(pdfDoLote(imagens, dpi), `${base}-normal.pdf`, 'application/pdf');
+    else baixar(imagens.map((i) => gerarZpl(i)).join(''), `${base}-normal.txt`);
   }
 
   // ------------------------------------------------------------ dados derivados
@@ -819,7 +830,7 @@ export default function EtiquetaSimplificada() {
       </footer>
 
       {modal === 'historico' && <Historico fechar={() => setModal('')} reexportar={reexportarHistorico} />}
-      {modal === 'visualizador' && <Visualizador fechar={() => setModal('')} exportar={exportarDoVisualizador} />}
+      {modal === 'visualizador' && <Visualizador fechar={() => setModal('')} pedidos={pedidos} abrirArquivo={() => entrada.current?.click()} extrair={extrairDoVisualizador} />}
       {modal === 'printnode' && <PrintNodeConfig fechar={() => setModal('')} />}
     </div>
   );
