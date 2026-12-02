@@ -3,7 +3,7 @@ import { Gray, fromPngBlob, rotate270, toPngBlob } from '@/lib/etiqueta/imagem';
 import { gerarZpl, lerZpl } from '@/lib/etiqueta/zpl';
 import { ORIENTACOES, type Orientacao } from '@/lib/etiqueta/montagem';
 import { aprenderConferencia, criarPedidos, criarPedidosChecklist, criarPedidosEnvios, criarPedidosPlanilha, criarPedidosTiktokPdf, criarPedidosMl, ligarControle, type DeclaracaoPdf, lojaDe, montar, paginasExtras, processar, type Configuracao, type Loja, type Pedido } from '@/lib/etiqueta/lote';
-import { eArquivoMl, paginasDoPdf, vendasDasPaginas, type VendaMl } from '@/lib/etiqueta/mercadolivre';
+import { eArquivoMl, liberarDesenhos, paginasDoPdf, vendasDasPaginas, type VendaMl } from '@/lib/etiqueta/mercadolivre';
 import { declaracoesDasPaginas, eDeclaracao } from '@/lib/etiqueta/declaracao';
 import { desenharPaginaTiktok, eTiktokPdf, pedidosTiktokDasPaginas, type PedidoTiktokPdf } from '@/lib/etiqueta/tiktok-pdf';
 import { desenharEtiquetaPdf, eEtiquetasPdf, etiquetasDasPaginas, lerPlanilhaShopee, parear, type EtiquetaPdf } from '@/lib/etiqueta/shopee-planilha';
@@ -249,6 +249,8 @@ export default function EtiquetaSimplificada() {
     } catch (e) {
       console.error(e);
       setAviso({ tipo: 'erro', texto: `Não foi possível abrir o arquivo: ${(e as Error)?.message ?? e}` });
+    } finally {
+      liberarDesenhos().catch(() => {});
     }
   }
 

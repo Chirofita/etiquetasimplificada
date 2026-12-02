@@ -281,24 +281,49 @@ export async function paginasDoPdf(dados: Uint8Array): Promise<PaginaPdf[]> {
 
 /** Uma faixa da página `numero` desenhada com `largura` pontos de largura (pdf.js no canvas do navegador): da altura
  * `yTopo` até `yBase`, em coordenadas da página (origem embaixo, como as posições de paginasDoPdf). Preto e branco. */
+type PaginaDesenhada = { numero: number; largura: number; w: number; h: number; inteira: Gray; ponto: (y: number) => number };
+let abertoPdf: { dados: Uint8Array; doc: { getPage(n: number): Promise<any>; destroy?(): Promise<void> }; tarefa: { destroy(): Promise<void> }; ultima?: PaginaDesenhada } | null = null;
+
+/** Fecha o PDF que desenharFaixaDaPagina deixou aberto entre uma chamada e outra (chamar ao terminar o lote). */
+export async function liberarDesenhos() {
+  const a = abertoPdf;
+  abertoPdf = null;
+  if (a) await a.tarefa.destroy();
+}
+
+/** Uma faixa da página `numero` desenhada com `largura` pontos de largura (pdf.js no canvas do navegador): da altura
+ * `yTopo` até `yBase`, em coordenadas da página (origem embaixo, como as posições de paginasDoPdf). Preto e branco.
+ * O PDF fica aberto e a última página desenhada fica guardada: etiquetas seguidas da mesma página (duas lado a lado,
+ * ou várias linhas) não reabrem o PDF nem redesenham a página. */
 export async function desenharFaixaDaPagina(dados: Uint8Array, numero: number, yTopo: number, yBase: number, largura: number): Promise<Gray> {
-  const pdfjs = await carregarPdfjs();
-  const tarefa = pdfjs.getDocument({ data: dados.slice(), isEvalSupported: false, verbosity: 0 });
+  if (abertoPdf && abertoPdf.dados !== dados) await liberarDesenhos();
+  if (!abertoPdf) {
+    const pdfjs = await carregarPdfjs();
+    const tarefa = pdfjs.getDocument({ data: dados.slice(), isEvalSupported: false, verbosity: 0 });
+    abertoPdf = { dados, tarefa, doc: await tarefa.promise };
+  }
+  const aberto = abertoPdf;
   try {
-    const pagina = await (await tarefa.promise).getPage(numero);
-    const vista = pagina.getViewport({ scale: largura / (pagina.view[2] - pagina.view[0]) });
-    const w = Math.ceil(vista.width), h = Math.ceil(vista.height);
-    const canvas = novoCanvas(w, h);
-    const ctx = canvas.getContext('2d') as CanvasRenderingContext2D;
-    ctx.fillStyle = '#fff';
-    ctx.fillRect(0, 0, w, h);
-    await pagina.render({ canvasContext: ctx, viewport: vista, background: '#fff' }).promise;
-    const topo = Math.max(0, Math.floor(vista.convertToViewportPoint(0, yTopo)[1]));
-    const base = Math.min(h, Math.ceil(vista.convertToViewportPoint(0, yBase)[1]));
-    const inteira = fromImageData(ctx.getImageData(0, 0, w, h));
-    return threshold(crop(inteira, 0, topo, w, base), 160);
-  } finally {
-    await tarefa.destroy();
+    let d = aberto.ultima;
+    if (!d || d.numero !== numero || d.largura !== largura) {
+      aberto.ultima = undefined;
+      const pagina = await aberto.doc.getPage(numero);
+      const vista = pagina.getViewport({ scale: largura / (pagina.view[2] - pagina.view[0]) });
+      const w = Math.ceil(vista.width), h = Math.ceil(vista.height);
+      const canvas = novoCanvas(w, h);
+      const ctx = canvas.getContext('2d') as CanvasRenderingContext2D;
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(0, 0, w, h);
+      await pagina.render({ canvasContext: ctx, viewport: vista, background: '#fff' }).promise;
+      d = { numero, largura, w, h, inteira: fromImageData(ctx.getImageData(0, 0, w, h)), ponto: (y: number) => vista.convertToViewportPoint(0, y)[1] };
+      aberto.ultima = d;
+    }
+    const topo = Math.max(0, Math.floor(d.ponto(yTopo)));
+    const base = Math.min(d.h, Math.ceil(d.ponto(yBase)));
+    return threshold(crop(d.inteira, 0, topo, d.w, base), 160);
+  } catch (e) {
+    await liberarDesenhos();
+    throw e;
   }
 }
 
