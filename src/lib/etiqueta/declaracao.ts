@@ -141,7 +141,7 @@ function envioReduzido(envio: Gray): Gray {
 }
 
 /** Etiqueta 10x15: envio (girado) em cima, a declaração em pé no meio e a faixa embaixo. */
-export function comporDeclaracao(envio: Gray, recorte: Gray, resumo: string, sku: string, verLista = 'CONFIRA OS ITENS NA DECLARAÇÃO ACIMA'): Gray {
+export function comporDeclaracao(envio: Gray, recorte: Gray, resumo: string, sku: string): Gray {
   const rolo = new Gray(ROLO[0], ROLO[1]);
   const girado = rotate270(envioReduzido(envio));
   if (girado.w > ROLO[0]) throw new Error('Etiqueta de envio da Shopee maior que o esperado; não coube no rolo 10x15.');
@@ -158,6 +158,6 @@ export function comporDeclaracao(envio: Gray, recorte: Gray, resumo: string, sku
   }
   paste(rolo, decl, Math.floor((ROLO[0] - decl.w) / 2), y);
   line(rolo, 8, yFaixa - 6, ROLO[0] - 8, yFaixa - 6, 0, 2);
-  desenharFaixa(rolo, yFaixa, resumo, sku, verLista);
+  desenharFaixa(rolo, yFaixa, resumo, sku, 'CONFIRA OS ITENS NA DECLARAÇÃO ACIMA');
   return threshold(rolo);
 }

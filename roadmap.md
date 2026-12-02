@@ -5,7 +5,8 @@
       "Checklist de carregamento" (texto de verdade, 2 pedidos por página, sem rastreio). O par é pelo ID do pedido,
       lido da etiqueta (OCR do recorte fixo, letras aprendidas) e comparado com o ID do PDF; ID inteiro igual =
       confirmado, final de 5 caracteres igual ou troca típica do OCR = provável (pede Conferido), empate ou ausente =
-      não liga. Etiqueta 10x15 como a da declaração: envio girado, lista de itens desenhada e faixa com SKU.
+      não liga. Etiqueta no MESMO layout do modelo de sempre (envio, SKU:, ID Pedido, tabela Variação/Qnt/SKU e reforço),
+      nas 3 orientações; só os dados vêm do PDF.
       Testado no navegador (Chromium) só a leitura do PDF, o desenho e a montagem com 1 lote real de 2 pedidos; falta
       conferir o OCR do ID no app com um lote real.
 

@@ -51,7 +51,7 @@ export function compactar(im: Gray) {
   return out;
 }
 
-function desenharQuantidade(im: Gray, texto: string, x: number, y: number, largura: number) {
+export function desenharQuantidade(im: Gray, texto: string, x: number, y: number, largura: number) {
   if (!texto) return;
   let size = 28;
   while (size > 16 && textLength(texto, size, true) > largura - 20) size--;

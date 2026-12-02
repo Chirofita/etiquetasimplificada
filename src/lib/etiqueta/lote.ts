@@ -5,7 +5,7 @@ import { Gray, crop, rotate270 } from './imagem';
 import { aplicarSku, lerControle, lerSku, type Controle } from './controle';
 import { ampliar, ocr } from './ocr';
 import { extrairId, leiturasDoLado, linhasDoId, lerPorLetras, normalizarId, type Leitura } from './identificacao';
-import { acharPedido, desenharLista, resumoDoChecklist, type Checklist } from './checklist';
+import { acharPedido, desenharLista, juntarChecklist, resumoDoChecklist, type Checklist } from './checklist';
 import { identificar, identificarMl, type Identidade } from './identidade';
 import { juntar, type Orientacao } from './montagem';
 import type { Situacao } from './historico';
@@ -133,11 +133,15 @@ export function montar(p: Pedido, cfg: Configuracao): Pick<Pedido, 'resultado' |
     if (!p.sku.trim()) throw new Error('Informe o SKU antes de gerar a etiqueta.');
     const loja = lojaDe(p);
     let resultado: Gray;
-    if (p.declaracao) {
+    if (p.declaracao?.checklist) {
+      // Shopee com a lista de empacotamento (checklist em PDF): o mesmo layout e as mesmas orientações do modelo de sempre.
+      const dados = p.declaracao.checklist.dados;
+      if (!dados) throw new Error('O pedido ainda não foi ligado ao checklist de carregamento. Clique em Reprocessar.');
+      resultado = juntarChecklist(p.envio, dados, { orientacao: cfg.orientacao, altura: cfg.altura, sku: p.sku, resumo: controle?.resumo ?? '' });
+    } else if (p.declaracao) {
       // Shopee com a declaração em PDF: layout único no rolo 10x15 (envio girado, declaração e faixa).
       if (!p.declaracao.recorte) throw new Error('A declaração de conteúdo ainda não foi desenhada. Clique em Reprocessar.');
-      resultado = comporDeclaracao(p.envio, p.declaracao.recorte, controle?.resumo ?? '', p.sku,
-        p.declaracao.checklist ? 'CONFIRA OS ITENS NA LISTA ACIMA' : undefined);
+      resultado = comporDeclaracao(p.envio, p.declaracao.recorte, controle?.resumo ?? '', p.sku);
       if (controle) controle.listaExtra = false; // os bens estão na própria declaração impressa
     } else if (loja === 'mercadolivre') {
       // Mercado Livre: layout único no rolo 10x15 (a orientação escolhida não muda nada), como no desktop.
@@ -162,7 +166,7 @@ export function montar(p: Pedido, cfg: Configuracao): Pick<Pedido, 'resultado' |
       // A declaração em PDF também é texto exato.
       if (loja !== 'mercadolivre' && !p.declaracao) controle.travados = travados(p.lista, controle.resumo, p.sku, loja);
       controle.loja = loja;
-      controle.girada = loja === 'mercadolivre' || !!p.declaracao || cfg.orientacao === 'horizontal-rolo';
+      controle.girada = loja === 'mercadolivre' || (!!p.declaracao && !p.declaracao.checklist) || cfg.orientacao === 'horizontal-rolo';
     }
     return { resultado, erro: '', controle };
   } catch (e) {

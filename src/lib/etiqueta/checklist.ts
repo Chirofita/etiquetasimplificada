@@ -4,13 +4,19 @@
 // O PDF não traz o rastreio: o par é feito pelo ID do pedido, que está impresso na etiqueta de envio ("Pedido: ...") e
 // é lido da imagem (OCR e letras aprendidas, como no par envio/lista do modelo de sempre).
 //
-// Este módulo só lê o PDF, desenha a lista de itens e casa os IDs; a montagem da etiqueta 10x15 é a do modelo com a
-// declaração (comporDeclaracao): envio girado em cima, a lista no meio e a faixa com SKU, variação e quantidade.
-import { Gray, line, threshold } from './imagem';
+// Este módulo lê o PDF, casa os IDs e monta a etiqueta no MESMO layout do modelo de sempre (montagem.ts): envio ao lado,
+// cabeçalho "SKU:", "ID Pedido", a tabela Variação | Qnt | SKU e o reforço para conferência — nas três orientações
+// (horizontal girado para o rolo 10×15, horizontal e vertical). Só os dados vêm do PDF, em vez da imagem da lista.
+import { Gray, crop, drawText, line, minMax, paste, rectangle, textLength, threshold } from './imagem';
 import { resumoDaDeclaracao, type ItemDeclaracao } from './declaracao';
 import type { PaginaPdf } from './mercadolivre';
 import { escrever, larguraTexto } from './zpl-render';
 import { conferirParFinais, FINAL, type Leitura } from './identificacao';
+import * as layout from './layout';
+import { compactar, desenharQuantidade, faixaSku, type Orientacao } from './montagem';
+import { destaqueQuantidade } from './quantidade';
+import { acrescentarReforco } from './reforco';
+import { girarParaRolo } from './rolo';
 
 export interface Checklist {
   /** ID do pedido (AAMMDD + 8 letras/números), como impresso no PDF. */
@@ -168,4 +174,97 @@ export function acharPedido(idLido: string, leituras: Leitura[], pedidos: Pick<C
   if (confirmados.length === 1) return confirmados[0];
   if (!confirmados.length && compativeis.length === 1) return compativeis[0];
   return null;
+}
+
+// ------------------------------------------------------------------ a etiqueta (mesmo layout do modelo de sempre)
+
+/** Cabe o texto na largura: reduz a fonte até o mínimo e, se ainda não couber, corta com '…'. */
+function caberBold(texto: string, largura: number, tamanho: number, minimo = 18): [string, number] {
+  while (tamanho > minimo && textLength(texto, tamanho, true) > largura) tamanho--;
+  while (textLength(texto, tamanho, true) > largura && texto.length > 4) texto = texto.slice(0, -2) + '…';
+  return [texto, tamanho];
+}
+
+/** Tabela Variação | Qnt | SKU dos itens do pedido (os mesmos dados do PDF), com grade, na largura dada. */
+export function tabelaDoChecklist(itens: Pick<ItemDeclaracao, 'variacao' | 'quantidade' | 'sku'>[], largura: number): Gray {
+  const altLinha = 54;
+  const wQnt = 110, wSku = Math.min(330, Math.floor(largura * 0.4)), wVar = largura - wQnt - wSku;
+  const colunas = [wVar, wQnt, wSku];
+  const linhas: string[][] = [['Variação', 'Qnt', 'SKU'], ...itens.map((i) => [i.variacao || '-', /^[1-9]\d*$/.test(i.quantidade) ? i.quantidade : '?', i.sku || 'NÃO LIDO'])];
+  const im = new Gray(largura, linhas.length * altLinha + 4);
+  rectangle(im, 1, 1, largura - 2, im.h - 2, { outline: 0, width: 2 });
+  let x = 1;
+  for (const w of colunas.slice(0, -1)) {
+    x += w;
+    line(im, x, 1, x, im.h - 2, 0, 2);
+  }
+  linhas.forEach((cel, r) => {
+    const y = 2 + r * altLinha;
+    if (r > 0) line(im, 1, y, largura - 2, y, 0, 2);
+    let cx = 1;
+    cel.forEach((texto, c) => {
+      const [t, tam] = caberBold(texto, colunas[c] - 20, r === 0 ? 26 : 32);
+      drawText(im, t, cx + 10, y + Math.floor((altLinha - tam) / 2) - 2, tam, true);
+      cx += colunas[c];
+    });
+  });
+  return threshold(im);
+}
+
+export interface OpcoesChecklist {
+  orientacao: Orientacao;
+  altura: number;
+  sku: string;
+  resumo: string | null;
+}
+
+/** Etiqueta do pedido do checklist no layout de sempre: horizontal (1728 × 1248, girada para o rolo 10×15 em
+ * 'horizontal-rolo') ou vertical (envio e lista empilhados). */
+export function juntarChecklist(envio: Gray, c: Pick<Checklist, 'id' | 'itens'>, o: OpcoesChecklist): Gray {
+  if (envio.w !== layout.TAMANHO[0] || envio.h !== layout.TAMANHO[1]) throw new Error('Esta versão suporta o modelo Shopee de 816 × 1218 pontos.');
+  const skuVal = o.sku.trim();
+  if (!skuVal) throw new Error('Informe o SKU antes de gerar a etiqueta.');
+  const altura = o.orientacao === 'horizontal-rolo' ? 1248 : o.altura || (o.orientacao === 'vertical' ? 1280 : 1248);
+  if (!Number.isInteger(altura) || altura < 1200 || altura > 2400) throw new Error('A altura deve estar entre 1200 e 2400 pontos.');
+  const textoId = `ID Pedido ${c.id}`;
+
+  if (o.orientacao === 'vertical') {
+    const compacto = compactar(envio);
+    const tabela = tabelaDoChecklist(c.itens, envio.w - 32);
+    const alerta = destaqueQuantidade(o.resumo);
+    const extra = alerta ? 52 : 0;
+    if (compacto.h + extra + 50 + tabela.h + 12 > altura)
+      throw new Error('A lista não cabe nesta etiqueta sem reduzir os códigos. Use uma etiqueta maior ou mantenha a lista separada.');
+    const r = new Gray(envio.w, altura);
+    paste(r, compacto, 0, 0);
+    desenharQuantidade(r, alerta, 16, compacto.h, envio.w - 32);
+    drawText(r, textoId, 16, compacto.h + extra + 6, 30, true);
+    paste(r, tabela, 16, compacto.h + extra + 50);
+    if (minMax(crop(compacto, 0, 0, compacto.w, 32))[0] !== 255) throw new Error('A margem superior não tem espaço livre para o SKU.');
+    paste(r, faixaSku(skuVal), 16, 4);
+    return r;
+  }
+
+  const largura = 1728;
+  const im = new Gray(largura, altura);
+  paste(im, envio, 24, 15);
+  for (let dash = 32; dash < 1224; dash += 18) line(im, 864, dash, 864, Math.min(dash + 8, 1224), 0, 1);
+  const xDir = 888, maxW = largura - xDir - 24;
+  const rotulo = textLength('SKU: ', 24, true);
+  let fs = 36;
+  while (fs > 18 && rotulo + textLength(skuVal, fs, true) > maxW) fs -= 2;
+  if (/[\r\n]/.test(o.sku) || rotulo + 6 + textLength(skuVal, fs, true) > maxW)
+    throw new Error('Os SKUs não cabem na linha do cabeçalho. Reduza o texto ou use outro layout.');
+  const ySku = 35;
+  drawText(im, 'SKU:', xDir, ySku, 24, true);
+  drawText(im, skuVal, xDir + Math.floor(rotulo) + 6, ySku - Math.floor((fs - 24) / 2), fs, true);
+  line(im, xDir, ySku + 50, xDir + maxW, ySku + 50, 0, 2);
+  // "ID Pedido <ID>" do próprio PDF (texto exato): a pessoa compara com o "Pedido:" do envio.
+  drawText(im, textoId, xDir, ySku + 64, 34, true);
+  const tabelaY = ySku + 64 + 52;
+  const tabela = tabelaDoChecklist(c.itens, maxW);
+  paste(im, tabela, xDir, tabelaY);
+  if (o.resumo !== null) acrescentarReforco(im, o.resumo, skuVal, xDir, tabelaY + tabela.h + 32, maxW);
+  const horizontal = threshold(im);
+  return o.orientacao === 'horizontal-rolo' ? girarParaRolo(horizontal) : horizontal;
 }
