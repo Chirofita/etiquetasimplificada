@@ -15,6 +15,7 @@ import * as letras from './letras';
 import * as mercadolivre from './mercadolivre';
 import { comporDeclaracao, recorteDaDeclaracao, resumoDaDeclaracao, type Declaracao } from './declaracao';
 import * as tiktok from './tiktok';
+import * as tiktokPdf from './tiktok-pdf';
 
 export type Loja = 'shopee' | 'tiktok' | 'mercadolivre';
 
@@ -112,6 +113,18 @@ export function criarPedidosPlanilha(pares: { envio: Gray; dados: Checklist; ras
   }));
 }
 
+/** TikTok Shop em PDF: etiqueta e Packing List já desenhadas (808 × 1127) e dados exatos do texto do PDF. */
+export function criarPedidosTiktokPdf(pares: { envio: Gray; lista: Gray; dados: tiktokPdf.PedidoTiktokPdf }[]): Pedido[] {
+  return pares.map(({ envio, lista, dados }, i) => {
+    const { resumo, sku } = tiktokPdf.resumoTiktok(dados.produtos);
+    return {
+      numero: i + 1, envio, lista, selecionado: true, sku, top: 225, resultado: null, erro: 'Aguardando desenho',
+      controle: { pedido: dados.pedido, destinatario: dados.destinatario, resumo, aviso: '', par: 'confirmado', loja: 'tiktok', exato: true },
+      identidade: null, situacao: 'Verificando…', loja: 'tiktok', codigos: { rastreio: dados.rastreio, chave: dados.chave },
+    };
+  });
+}
+
 /** Pedidos do TXT do Mercado Livre, já ligados às vendas do Controle.pdf (se aberto junto). Desenhar o envio e a DANFE
  * fica para o processamento (é a parte lenta), como o OCR das outras lojas. */
 export function criarPedidosMl(texto: string, vendas: mercadolivre.VendaMl[] | null, pdf = ''): Pedido[] {
@@ -162,7 +175,7 @@ export function montar(p: Pedido, cfg: Configuracao): Pick<Pedido, 'resultado' |
     } else if (loja === 'tiktok') {
       // TikTok: girado (padrão, como a Shopee), vertical (envio inteiro + faixa) ou horizontal (folha maior).
       const c = tiktok.compor(p.envio, p.lista, controle?.resumo ?? '', p.sku, cfg.orientacao, p.codigos ?? null,
-        (resumo, sku) => travarTiktok(p.lista, resumo, sku));
+        (resumo, sku) => (controle?.exato ? { resumo, sku, travados: [] } : travarTiktok(p.lista, resumo, sku)));
       resultado = c.imagem;
       if (controle) controle.listaExtra = c.listaExtra;
     } else {
@@ -174,7 +187,7 @@ export function montar(p: Pedido, cfg: Configuracao): Pick<Pedido, 'resultado' |
       // Campos que a trava tirou do reforço: viram a pendência "reforço travado" (como no desktop). Mercado Livre: ZPL e
       // PDF são texto exato, não há leitura de imagem a travar.
       // A declaração em PDF também é texto exato.
-      if (loja !== 'mercadolivre' && !p.declaracao) controle.travados = travados(p.lista, controle.resumo, p.sku, loja);
+      if (loja !== 'mercadolivre' && !p.declaracao && !controle.exato) controle.travados = travados(p.lista, controle.resumo, p.sku, loja);
       controle.loja = loja;
       controle.girada = loja === 'mercadolivre' || (!!p.declaracao && !p.declaracao.checklist) || cfg.orientacao === 'horizontal-rolo';
     }
@@ -188,7 +201,7 @@ export function montar(p: Pedido, cfg: Configuracao): Pick<Pedido, 'resultado' |
  * letras com peso de confirmação, e a trava passa a aceitar esses valores. Aprender é um extra: nunca atrapalha. */
 export function aprenderConferencia(p: Pedido) {
   try {
-    if (lojaDe(p) === 'mercadolivre' || p.declaracao) return; // ZPL e PDF são texto exato: não há letras a aprender
+    if (lojaDe(p) === 'mercadolivre' || p.declaracao || p.controle?.exato) return; // ZPL e PDF são texto exato: não há letras a aprender
     const resumo = p.controle ? aplicarSku(p.controle.resumo, p.sku) : '';
     if (lojaDe(p) === 'tiktok') {
       letras.padrao().aprenderCorrecoes(
@@ -344,7 +357,7 @@ export async function processar(p: Pedido, cfg: Configuracao): Promise<Partial<P
   const mudancas: Partial<Pedido> = {};
   if (!p.identidade) {
     try {
-      mudancas.identidade = await identificar(p.envio);
+      mudancas.identidade = p.controle?.exato && p.codigos?.rastreio ? await identificarMl(p.envio, p.codigos.rastreio) : await identificar(p.envio);
     } catch {
       /* sem identidade: a situação mostra indisponível */
     }
@@ -378,6 +391,6 @@ export function paginasExtras(controle: Controle | null, sku: string, lista: Gra
   if (!controle || (controle.loja !== 'tiktok' && controle.loja !== 'mercadolivre')) return [];
   const extra = controle.listaExtra ?? (controle.resumo || '').split(/\r?\n/).filter((l) => l.trim()).length > 1;
   if (!extra) return [];
-  const t = lista && controle.loja === 'tiktok' ? travarTiktok(lista, controle.resumo, sku) : { resumo: controle.resumo, sku };
+  const t = lista && controle.loja === 'tiktok' && !controle.exato ? travarTiktok(lista, controle.resumo, sku) : { resumo: controle.resumo, sku };
   return tiktok.paginasExtras(t.resumo, t.sku, controle.pedido);
 }

@@ -42,3 +42,7 @@
 ## Atualização 02/12 (2) — Shopee: planilha XLSX + etiquetas em PDF (Central do Vendedor)
 - Aceita o XLSX de pedidos (order_sn, tracking_number, product_info) junto com o PDF de etiquetas (duas por página).
 - Par exato por ID do pedido e rastreio impressos na etiqueta (sem OCR). Mesmo layout da etiqueta padrão, nas três orientações.
+
+## Atualização 02/12 (3) — TikTok Shop: PDF "Shipping label + Packing slip"
+- Aceita o PDF (etiqueta J&T + Packing List, uma página cada). O rastreio, que está nas duas páginas, liga uma à outra.
+- Order ID, produto, variação, Seller SKU e quantidade vêm do texto do PDF (sem OCR, sem trava de letras). Mesmas orientações da TikTok em ZPL.

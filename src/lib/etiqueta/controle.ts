@@ -22,6 +22,8 @@ export interface Controle {
   loja?: 'shopee' | 'tiktok' | 'mercadolivre';
   /** TikTok e Mercado Livre: os produtos não couberam no painel/faixa e sai uma etiqueta a mais com a lista. */
   listaExtra?: boolean;
+  /** TikTok (PDF): os dados vêm do texto do PDF, sem leitura de imagem; não há o que travar nem aprender. */
+  exato?: boolean;
   /** A etiqueta foi montada girada para o rolo 10×15 (a numeração vai no canto de quem lê). */
   girada?: boolean;
 }

@@ -2,9 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Gray, fromPngBlob, rotate270, toPngBlob } from '@/lib/etiqueta/imagem';
 import { gerarZpl, lerZpl } from '@/lib/etiqueta/zpl';
 import { ORIENTACOES, type Orientacao } from '@/lib/etiqueta/montagem';
-import { aprenderConferencia, criarPedidos, criarPedidosChecklist, criarPedidosEnvios, criarPedidosPlanilha, criarPedidosMl, ligarControle, type DeclaracaoPdf, lojaDe, montar, paginasExtras, processar, type Configuracao, type Loja, type Pedido } from '@/lib/etiqueta/lote';
+import { aprenderConferencia, criarPedidos, criarPedidosChecklist, criarPedidosEnvios, criarPedidosPlanilha, criarPedidosTiktokPdf, criarPedidosMl, ligarControle, type DeclaracaoPdf, lojaDe, montar, paginasExtras, processar, type Configuracao, type Loja, type Pedido } from '@/lib/etiqueta/lote';
 import { eArquivoMl, paginasDoPdf, vendasDasPaginas, type VendaMl } from '@/lib/etiqueta/mercadolivre';
 import { declaracoesDasPaginas, eDeclaracao } from '@/lib/etiqueta/declaracao';
+import { desenharPaginaTiktok, eTiktokPdf, pedidosTiktokDasPaginas, type PedidoTiktokPdf } from '@/lib/etiqueta/tiktok-pdf';
 import { desenharEtiquetaPdf, eEtiquetasPdf, etiquetasDasPaginas, lerPlanilhaShopee, parear, type EtiquetaPdf } from '@/lib/etiqueta/shopee-planilha';
 import { checklistsDasPaginas, eChecklist, type Checklist } from '@/lib/etiqueta/checklist';
 import { eArquivoTiktok } from '@/lib/etiqueta/tiktok';
@@ -260,6 +261,9 @@ export default function EtiquetaSimplificada() {
     const planilha: Checklist[] = [];
     const etiquetasPdf: { pdf: Uint8Array; etiquetas: EtiquetaPdf[]; arquivo: string }[] = [];
     let etiquetasSemId = 0;
+    // TikTok Shop em PDF (etiqueta + Packing List): o rastreio, que está nas duas páginas, liga uma à outra.
+    const tiktokPdfs: { pdf: Uint8Array; pedidos: PedidoTiktokPdf[]; arquivo: string }[] = [];
+    let tiktokSemPar = 0;
     for (const f of arquivos.filter(ehXlsx)) {
       try {
         if (f.size > 25 * 1024 * 1024) throw new Error('limite de 25 MB por arquivo.');
@@ -280,7 +284,12 @@ export default function EtiquetaSimplificada() {
         } catch (e) {
           throw new Error(`Não foi possível ler o PDF (${(e as Error).message}).`);
         }
-        if (eEtiquetasPdf(paginas)) {
+        if (eTiktokPdf(paginas)) {
+          const r = pedidosTiktokDasPaginas(paginas);
+          if (!r.pedidos.length) throw new Error('nenhuma etiqueta com Packing List de mesmo rastreio.');
+          tiktokPdfs.push({ pdf: bytes, pedidos: r.pedidos, arquivo: f.name });
+          tiktokSemPar += r.semPar + r.ilegiveis;
+        } else if (eEtiquetasPdf(paginas)) {
           const r = etiquetasDasPaginas(paginas);
           if (!r.etiquetas.length) throw new Error('etiquetas sem ID de pedido ou rastreio legível.');
           etiquetasPdf.push({ pdf: bytes, etiquetas: r.etiquetas, arquivo: f.name });
@@ -371,6 +380,13 @@ export default function EtiquetaSimplificada() {
       }
       for (const p of criarPedidosPlanilha(pares)) lista.push({ ...p, numero: lista.length + 1, arquivo: etiquetasPdf[0].arquivo });
     }
+    for (const t of tiktokPdfs) {
+      const pares: { envio: Gray; lista: Gray; dados: PedidoTiktokPdf }[] = [];
+      for (const dados of t.pedidos)
+        pares.push({ envio: await desenharPaginaTiktok(t.pdf, dados.paginaEtiqueta), lista: await desenharPaginaTiktok(t.pdf, dados.paginaLista), dados });
+      for (const p of criarPedidosTiktokPdf(pares)) lista.push({ ...p, numero: lista.length + 1, arquivo: t.arquivo });
+    }
+    if (tiktokSemPar) recusados.push(`TikTok Shop (PDF): ${tiktokSemPar} página(s) sem etiqueta/Packing List de mesmo rastreio, ou ilegíveis, foram ignoradas. Confira se algum pedido ficou de fora.`);
     if (etiquetasSemId) recusados.push(`Etiquetas do PDF: ${etiquetasSemId} sem ID de pedido ou rastreio legível foram ignoradas.`);
     if (!lista.length)
       return setAviso({ tipo: 'erro', texto: recusados.length ? `Arquivo não suportado:\n${recusados.join('\n')}` : 'PDF lido, mas falta o TXT das etiquetas: selecione o TXT e o PDF juntos (ou abra o ZIP baixado).' });
