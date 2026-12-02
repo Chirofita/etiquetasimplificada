@@ -20,6 +20,7 @@ import { prepararOcr } from '@/lib/etiqueta/ocr';
 import { carregarConfig, enviar } from '@/lib/etiqueta/printnode';
 import { Previa } from '@/components/etiqueta/Previa';
 import { Historico } from '@/components/etiqueta/Historico';
+import { Visualizador, type FormatoVisualizador } from '@/components/etiqueta/Visualizador';
 import { PrintNodeConfig } from '@/components/etiqueta/PrintNodeConfig';
 import { Button } from '@/components/ui/button';
 import { Moon, Sun, X } from 'lucide-react';
@@ -159,7 +160,7 @@ export default function EtiquetaSimplificada() {
   }
   const [arquivo, setArquivo] = useState('');
   const [aba, setAba] = useState<Aba>('lote');
-  const [modal, setModal] = useState<'' | 'historico' | 'printnode'>('');
+  const [modal, setModal] = useState<'' | 'historico' | 'visualizador' | 'printnode'>('');
   const [aviso, setAviso] = useState<{ tipo: 'ok' | 'erro'; texto: string } | null>(null);
   const [arrastando, setArrastando] = useState(false);
   const entrada = useRef<HTMLInputElement>(null);
@@ -571,6 +572,16 @@ export default function EtiquetaSimplificada() {
     else await exportar(items, formato, 'historico');
   }
 
+  /** Visualizador: TXT e PDF saem juntos num arquivo (como a reexportação do histórico); PNG sai um arquivo por etiqueta. */
+  async function exportarDoVisualizador(regs: RegistroEtiqueta[], formato: FormatoVisualizador) {
+    if (formato !== 'png') return reexportarHistorico(regs, formato);
+    for (const r of regs) {
+      const nome = (r.controle?.pedido || r.rastreio || `etiqueta-${r.original}`).replace(/[^\w.-]+/g, '_');
+      baixar(r.imagem, `etiqueta-${nome}.png`, 'image/png');
+      await new Promise((ok) => setTimeout(ok, 250)); // o navegador recusa downloads em rajada
+    }
+  }
+
   // ------------------------------------------------------------ dados derivados
 
   const selecionados = pedidos.filter((p) => p.selecionado);
@@ -621,6 +632,7 @@ export default function EtiquetaSimplificada() {
               <Button variant="outline" className="botao-topo" aria-pressed={tema === 'escuro'} onClick={() => mudarTema('escuro')}><Moon />Escuro</Button>
               <Button variant="outline" className="botao-topo" aria-pressed={tema === 'claro'} onClick={() => mudarTema('claro')}><Sun />Claro</Button>
             </div>
+            <button className="botao-topo" onClick={() => setModal('visualizador')}>Visualizador</button>
             <button className="botao-topo" onClick={() => setModal('historico')}>Histórico</button>
             <button className="botao-topo" onClick={() => setModal('printnode')}>PrintNode…</button>
           </div>
@@ -807,6 +819,7 @@ export default function EtiquetaSimplificada() {
       </footer>
 
       {modal === 'historico' && <Historico fechar={() => setModal('')} reexportar={reexportarHistorico} />}
+      {modal === 'visualizador' && <Visualizador fechar={() => setModal('')} exportar={exportarDoVisualizador} />}
       {modal === 'printnode' && <PrintNodeConfig fechar={() => setModal('')} />}
     </div>
   );

@@ -46,3 +46,7 @@
 ## Atualização 02/12 (3) — TikTok Shop: PDF "Shipping label + Packing slip"
 - Aceita o PDF (etiqueta J&T + Packing List, uma página cada). O rastreio, que está nas duas páginas, liga uma à outra.
 - Order ID, produto, variação, Seller SKU e quantidade vêm do texto do PDF (sem OCR, sem trava de letras). Mesmas orientações da TikTok em ZPL.
+
+## Atualização 02/12 (4) — Visualizador de etiquetas
+- Botão "Visualizador" no topo: pesquisa (ID do pedido, nome, rastreio, SKU, arquivo) nas etiquetas já exportadas, com miniaturas e ampliação.
+- Marcar quais e baixar só elas em TXT, PDF ou PNG (um arquivo por etiqueta). Função à parte: não altera o lote aberto.
