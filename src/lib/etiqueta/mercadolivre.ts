@@ -258,7 +258,7 @@ export function usarPdfjs(carregar: () => Promise<Pdfjs>) {
 /** Textos com posição de cada página (a posição é a do início do texto, na página, como no desktop). */
 export async function paginasDoPdf(dados: Uint8Array): Promise<PaginaPdf[]> {
   const pdfjs = await carregarPdfjs();
-  const tarefa = pdfjs.getDocument({ data: dados, isEvalSupported: false, verbosity: 0 });
+  const tarefa = pdfjs.getDocument({ data: dados.slice(), isEvalSupported: false, verbosity: 0 });
   try {
     const doc = await tarefa.promise;
     const paginas: PaginaPdf[] = [];
@@ -283,7 +283,7 @@ export async function paginasDoPdf(dados: Uint8Array): Promise<PaginaPdf[]> {
  * `yTopo` até `yBase`, em coordenadas da página (origem embaixo, como as posições de paginasDoPdf). Preto e branco. */
 export async function desenharFaixaDaPagina(dados: Uint8Array, numero: number, yTopo: number, yBase: number, largura: number): Promise<Gray> {
   const pdfjs = await carregarPdfjs();
-  const tarefa = pdfjs.getDocument({ data: dados, isEvalSupported: false, verbosity: 0 });
+  const tarefa = pdfjs.getDocument({ data: dados.slice(), isEvalSupported: false, verbosity: 0 });
   try {
     const pagina = await (await tarefa.promise).getPage(numero);
     const vista = pagina.getViewport({ scale: largura / (pagina.view[2] - pagina.view[0]) });

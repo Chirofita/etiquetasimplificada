@@ -50,3 +50,6 @@
 ## Atualização 02/12 (4) — Visualizador de etiquetas
 - Botão "Visualizador" no topo: mostra as etiquetas do lote aberto em miniaturas, com pesquisa (ID do pedido, nome, SKU, rastreio, arquivo).
 - Marcar quais e extrair só elas em PDF, TXT ou PNG, na etiqueta Simplificada (padrão) ou Normal (a do arquivo). Função à parte: não altera o lote; não usa o histórico.
+
+## Correção 02/12 — PDF não carregava no navegador
+- O pdf.js transfere o buffer ao worker: depois de ler o texto do PDF, o mesmo arquivo não podia mais ser desenhado ("ArrayBuffer is detached"). Agora cada leitura recebe uma cópia.
