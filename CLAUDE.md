@@ -1,0 +1,36 @@
+# Contexto para continuar o trabalho (atualizado em 03/12/2026)
+
+Leia também `AGENTS.md` (regras do projeto) e `roadmap.md` (histórico por data). Este arquivo resume o que foi feito
+na conversa anterior e o que ainda está em aberto. O projeto é privado, ligado ao Lovable (o que entra no `main`
+aparece lá; o site publicado só muda com Publish/Update; a versão portátil do Windows é separada e NÃO foi atualizada).
+
+## O que já está no `main`
+- **Mercado Livre**: erro "DANFE(s) sem etiqueta de envio correspondente" (etiqueta J&T sem "NF:") corrigido: liga pela
+  NF e, sem NF, pela posição, conferindo o primeiro nome.
+- **Shopee, formatos aceitos** (todos continuam aceitos; o PDF é o padrão recomendado por segurança):
+  - ZPL + lista de empacotamento em PDF (checklist de carregamento);
+  - XLSX de pedidos + PDF da Central do Vendedor (`shopee-planilha.ts`);
+  - PDF da Central do Vendedor com o checklist impresso embaixo de cada etiqueta (duas lado a lado, ou duas por página).
+  O nome do destinatário é lido da etiqueta (sem isso aparecia "sem destinatário").
+- **TikTok Shop**: PDF "Shipping label + Packing slip" (`tiktok-pdf.ts`), pareado pelo rastreio, dados exatos do texto.
+- **Visualizador** (botão no topo, `components/etiqueta/Visualizador.tsx`, `busca.ts`): pesquisa por ID do pedido, nome,
+  SKU, rastreio; marca etiquetas e extrai em PDF, TXT ou PNG, Simplificada (padrão) ou Normal. Não mexe no lote.
+- **Abrir arquivo**: mostra "Lendo…" e qualquer falha vira aviso na tela (antes podia não aparecer nada). Tela de abrir
+  arquivo sem textos de apoio.
+- **Velocidade**: o PDF é aberto uma vez e a página desenhada é reaproveitada (`desenharFaixaDaPagina`, `liberarDesenhos`);
+  PDFs exatos (Shopee com checklist, TikTok) não carregam o OCR; commit do Guilherme 3384735 desenha no modo
+  `intent: 'print'` do pdf.js.
+
+## Armadilhas que já custaram tempo
+- O pdf.js consome o buffer que recebe: sempre passar `bytes.slice()`.
+- Rodar testes fora da pasta do projeto: `bun test --preload ./stub.ts --preload ./stub2.ts <caminho absoluto>` (stubs
+  de zxing/tesseract). Sem rede, `jspdf` e `zxing-wasm` não instalam: 5 testes (`declaracao`, dicionário de letras,
+  gerador) falham por isso, não por código.
+- A mensagem "nenhum TXT, ZPL ou PDF dentro do ZIP" é verificada por um teste: não mudar.
+- Não reescrever o histórico do git; enviar para `main` com push normal.
+
+## Em aberto / ideias não pedidas
+- Dicas na tela de abrir: texto "PDF é o recomendado", aviso nos formatos menos seguros (checklist por OCR) e linha
+  "N etiquetas lidas, N com checklist".
+- Visualizador como aba em vez de janela; colar lista de IDs para achar o pedido que falta (30 impressas, 29 enviadas).
+- Teste de ponta a ponta no navegador real do usuário (aqui só foi possível com Chromium de teste e OCR simulado).

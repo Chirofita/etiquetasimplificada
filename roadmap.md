@@ -53,3 +53,8 @@
 
 ## Correção 02/12 — PDF não carregava no navegador
 - O pdf.js transfere o buffer ao worker: depois de ler o texto do PDF, o mesmo arquivo não podia mais ser desenhado ("ArrayBuffer is detached"). Agora cada leitura recebe uma cópia.
+
+## Atualização 02/12 (5) — Abertura mais limpa e mais rápida
+- Tela de abrir arquivo sem textos de apoio e sem o resumo ao lado de Ajustes. Falhas ao abrir viram aviso na tela.
+- Shopee em PDF lê o nome do destinatário da etiqueta.
+- PDF aberto uma vez com a página reaproveitada; PDFs com dados exatos não carregam o OCR.
