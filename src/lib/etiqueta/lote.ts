@@ -105,10 +105,10 @@ export function criarPedidosChecklist(envios: Gray[], candidatos: Checklist[]): 
 
 /** Shopee, modelo "planilha XLSX + etiquetas em PDF": cada etiqueta (já desenhada) chega com o pedido da planilha achado
  * pelo ID e pelo rastreio impressos nela, então não há leitura de ID por OCR. */
-export function criarPedidosPlanilha(pares: { envio: Gray; dados: Checklist; rastreio: string }[]): Pedido[] {
+export function criarPedidosPlanilha(pares: { envio: Gray; dados: Checklist; rastreio: string }[], loja: Loja = 'shopee'): Pedido[] {
   return pares.map(({ envio, dados, rastreio }, i) => ({
     numero: i + 1, envio, lista: new Gray(1, 1), selecionado: true, sku: '', top: 225, resultado: null, erro: 'Aguardando leitura',
-    controle: null, identidade: null, situacao: 'Verificando…', loja: 'shopee', codigos: null,
+    controle: null, identidade: null, situacao: 'Verificando…', loja, codigos: null,
     declaracao: { candidatas: [], dados: null, recorte: null, checklist: { candidatos: [dados], dados, rastreio } },
   }));
 }
@@ -161,6 +161,7 @@ export function montar(p: Pedido, cfg: Configuracao): Pick<Pedido, 'resultado' |
       const dados = p.declaracao.checklist.dados;
       if (!dados) throw new Error('O pedido ainda não foi ligado ao checklist de carregamento. Clique em Reprocessar.');
       resultado = juntarChecklist(p.envio, dados, { orientacao: cfg.orientacao, altura: cfg.altura, sku: p.sku, resumo: controle?.resumo ?? '' });
+      if (controle) controle.listaExtra = false; // todos os produtos estão na tabela da própria etiqueta
     } else if (p.declaracao) {
       // Shopee com a declaração em PDF: layout único no rolo 10x15 (envio girado, declaração e faixa).
       if (!p.declaracao.recorte) throw new Error('A declaração de conteúdo ainda não foi desenhada. Clique em Reprocessar.');
@@ -189,7 +190,7 @@ export function montar(p: Pedido, cfg: Configuracao): Pick<Pedido, 'resultado' |
       // A declaração em PDF também é texto exato.
       if (loja !== 'mercadolivre' && !p.declaracao && !controle.exato) controle.travados = travados(p.lista, controle.resumo, p.sku, loja);
       controle.loja = loja;
-      controle.girada = loja === 'mercadolivre' || (!!p.declaracao && !p.declaracao.checklist) || cfg.orientacao === 'horizontal-rolo';
+      controle.girada = (loja === 'mercadolivre' && !p.declaracao) || (!!p.declaracao && !p.declaracao.checklist) || cfg.orientacao === 'horizontal-rolo';
     }
     return { resultado, erro: '', controle };
   } catch (e) {
@@ -339,7 +340,8 @@ async function processarChecklist(p: Pedido, cfg: Configuracao): Promise<Partial
   if (!controle) {
     const [resumo, skuLista] = resumoDoChecklist(dados);
     controle = {
-      pedido: dados.id, destinatario: dados.destinatario ?? '', resumo, loja: 'shopee', par: situacao,
+      pedido: dados.id, destinatario: dados.destinatario ?? '', resumo, loja: lojaDe(p), par: situacao,
+      ...(lojaDe(p) === 'mercadolivre' ? { exato: true } : {}),
       aviso: situacao === 'confirmado' ? '' : 'O ID do pedido da etiqueta foi lido com pequenas diferenças do checklist: confira o ID impresso e clique em Conferido (F2).',
     };
     sku = sku || skuLista;
@@ -351,8 +353,8 @@ async function processarChecklist(p: Pedido, cfg: Configuracao): Promise<Partial
 }
 
 export async function processar(p: Pedido, cfg: Configuracao): Promise<Partial<Pedido>> {
+  if (p.declaracao?.checklist) return processarChecklist(p, cfg); // inclui o PDF do Mercado Livre (etiqueta + folha de resumo)
   if (lojaDe(p) === 'mercadolivre') return processarMl(p, cfg);
-  if (p.declaracao?.checklist) return processarChecklist(p, cfg);
   if (p.declaracao) return processarDeclaracao(p, cfg);
   const mudancas: Partial<Pedido> = {};
   if (!p.identidade) {

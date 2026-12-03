@@ -58,3 +58,9 @@
 - Tela de abrir arquivo sem textos de apoio e sem o resumo ao lado de Ajustes. Falhas ao abrir viram aviso na tela.
 - Shopee em PDF lê o nome do destinatário da etiqueta.
 - PDF aberto uma vez com a página reaproveitada; PDFs com dados exatos não carregam o OCR.
+
+## Atualização 03/12 — Mercado Livre: PDF "etiqueta 10x15 + folha de resumo"
+- Aceita o PDF do Mercado Livre com uma página 10×19 por pedido (faixa de recorte + etiqueta 10×15) e, no fim, as folhas A4 "Identificação / Produtos".
+- Par exato pelo número do Envio, nos dois lados (sem OCR, sem TXT, sem DANFE). SKU, quantidade, cor e tamanho vêm da folha de resumo.
+- Mesmo molde da Shopee em PDF: Girado 10×15, Horizontal e Vertical, com a tabela Variação / Qnt / SKU e o reforço para conferência.
+- Produto sem SKU sai como "SEM SKU" (tamanho e cor na coluna Variação). Avisa se a quantidade da etiqueta não bate com o resumo.

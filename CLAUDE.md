@@ -12,6 +12,7 @@ aparece lá; o site publicado só muda com Publish/Update; a versão portátil d
   - XLSX de pedidos + PDF da Central do Vendedor (`shopee-planilha.ts`);
   - PDF da Central do Vendedor com o checklist impresso embaixo de cada etiqueta (duas lado a lado, ou duas por página).
   O nome do destinatário é lido da etiqueta (sem isso aparecia "sem destinatário").
+- **Mercado Livre em PDF** (`mercadolivre-pdf.ts`): etiquetas 10x15 + folha de resumo, par pelo Envio, mesmo molde da Shopee em PDF (checklist).
 - **TikTok Shop**: PDF "Shipping label + Packing slip" (`tiktok-pdf.ts`), pareado pelo rastreio, dados exatos do texto.
 - **Visualizador** (botão no topo, `components/etiqueta/Visualizador.tsx`, `busca.ts`): pesquisa por ID do pedido, nome,
   SKU, rastreio; marca etiquetas e extrai em PDF, TXT ou PNG, Simplificada (padrão) ou Normal. Não mexe no lote.

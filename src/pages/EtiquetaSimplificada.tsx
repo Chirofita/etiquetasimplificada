@@ -3,6 +3,7 @@ import { Gray, fromPngBlob, rotate270, toPngBlob } from '@/lib/etiqueta/imagem';
 import { gerarZpl, lerZpl } from '@/lib/etiqueta/zpl';
 import { ORIENTACOES, type Orientacao } from '@/lib/etiqueta/montagem';
 import { aprenderConferencia, criarPedidos, criarPedidosChecklist, criarPedidosEnvios, criarPedidosPlanilha, criarPedidosTiktokPdf, criarPedidosMl, ligarControle, type DeclaracaoPdf, lojaDe, montar, paginasExtras, processar, type Configuracao, type Loja, type Pedido } from '@/lib/etiqueta/lote';
+import * as mlPdf from '@/lib/etiqueta/mercadolivre-pdf';
 import { eArquivoMl, liberarDesenhos, paginasDoPdf, vendasDasPaginas, type VendaMl } from '@/lib/etiqueta/mercadolivre';
 import { declaracoesDasPaginas, eDeclaracao } from '@/lib/etiqueta/declaracao';
 import { desenharPaginaTiktok, eTiktokPdf, pedidosTiktokDasPaginas, type PedidoTiktokPdf } from '@/lib/etiqueta/tiktok-pdf';
@@ -279,6 +280,9 @@ export default function EtiquetaSimplificada() {
     // TikTok Shop em PDF (etiqueta + Packing List): o rastreio, que está nas duas páginas, liga uma à outra.
     const tiktokPdfs: { pdf: Uint8Array; pedidos: PedidoTiktokPdf[]; arquivo: string }[] = [];
     let tiktokSemPar = 0;
+    // Mercado Livre em PDF (etiquetas 10x15 + folha de resumo): o número do Envio, nos dois lados, liga uma à outra.
+    const mlPdfs: { pdf: Uint8Array; pares: mlPdf.ParMlPdf[]; arquivo: string }[] = [];
+    const avisosMlPdf: string[] = [];
     for (const f of arquivos.filter(ehXlsx)) {
       try {
         if (f.size > 25 * 1024 * 1024) throw new Error('limite de 25 MB por arquivo.');
@@ -299,7 +303,17 @@ export default function EtiquetaSimplificada() {
         } catch (e) {
           throw new Error(`Não foi possível ler o PDF (${(e as Error).message}).`);
         }
-        if (eTiktokPdf(paginas)) {
+        if (mlPdf.eMercadoLivrePdf(paginas)) {
+          const e = mlPdf.etiquetasDasPaginas(paginas);
+          const r = mlPdf.parear(e.etiquetas, mlPdf.resumoDasPaginas(paginas));
+          if (!r.pares.length) throw new Error('nenhuma etiqueta com produtos na folha de resumo (mesmo número de Envio).');
+          mlPdfs.push({ pdf: bytes, pares: r.pares, arquivo: f.name });
+          if (e.ignoradas) avisosMlPdf.push(`${f.name}: ${e.ignoradas} etiqueta(s) sem número de Envio legível foram ignoradas.`);
+          if (r.semResumo.length) avisosMlPdf.push(`${f.name}: etiqueta(s) sem produtos na folha de resumo (não abertas): ${r.semResumo.join(', ')}.`);
+          if (r.semProduto.length) avisosMlPdf.push(`${f.name}: envio(s) sem produto lido na folha de resumo (não abertos): ${r.semProduto.join(', ')}.`);
+          if (r.resumoSemEtiqueta.length) avisosMlPdf.push(`${f.name}: envio(s) da folha de resumo sem etiqueta: ${r.resumoSemEtiqueta.join(', ')}.`);
+          if (r.quantidadeDiferente.length) avisosMlPdf.push(`${f.name}: a quantidade da etiqueta não bate com a folha de resumo, confira: ${r.quantidadeDiferente.join(', ')}.`);
+        } else if (eTiktokPdf(paginas)) {
           const r = pedidosTiktokDasPaginas(paginas);
           if (!r.pedidos.length) throw new Error('nenhuma etiqueta com Packing List de mesmo rastreio.');
           tiktokPdfs.push({ pdf: bytes, pedidos: r.pedidos, arquivo: f.name });
@@ -395,6 +409,12 @@ export default function EtiquetaSimplificada() {
       }
       for (const p of criarPedidosPlanilha(pares)) lista.push({ ...p, numero: lista.length + 1, arquivo: etiquetasPdf[0].arquivo });
     }
+    for (const m of mlPdfs) {
+      const pares: { envio: Gray; dados: Checklist; rastreio: string }[] = [];
+      for (const x of m.pares) pares.push({ envio: await mlPdf.desenharEtiquetaMl(m.pdf, x.etiqueta), dados: x.dados, rastreio: x.etiqueta.envio });
+      for (const p of criarPedidosPlanilha(pares, 'mercadolivre')) lista.push({ ...p, numero: lista.length + 1, arquivo: m.arquivo });
+    }
+    recusados.push(...avisosMlPdf);
     for (const t of tiktokPdfs) {
       const pares: { envio: Gray; lista: Gray; dados: PedidoTiktokPdf }[] = [];
       for (const dados of t.pedidos)
@@ -526,7 +546,7 @@ export default function EtiquetaSimplificada() {
     items = saida.ordenados;
     const soTiktok = items.every((i) => i.controle?.loja === 'tiktok');
     // Mercado Livre sai sempre no rolo 10x15 (layout único), como no desktop.
-    const modo = items.every((i) => i.controle?.loja === 'mercadolivre') ? 'mercadolivre-rolo' : `${soTiktok ? 'tiktok-' : ''}${orientacao}`;
+    const modo = items.every((i) => i.controle?.loja === 'mercadolivre' && !i.controle.exato) ? 'mercadolivre-rolo' : `${soTiktok ? 'tiktok-' : ''}${orientacao}`;
     const nome = `${semExtensao(origem || 'etiquetas')}-${modo}.${formato}`;
     let conteudo: Blob | string;
     try {
@@ -617,7 +637,7 @@ export default function EtiquetaSimplificada() {
   const exportaveis = (lista: Pedido[]): Exportavel[] => lista.flatMap((p) => p.resultado ? [{ numero: p.numero, resultado: p.resultado, sku: p.sku, controle: p.controle, identidade: p.identidade, extras: paginasExtras(p.controle, p.sku, p.lista) }] : []);
   // A Packing List da TikTok e a DANFE do Mercado Livre já vêm em pé; a lista da Shopee vem deitada.
   const listaGirada = useMemo(() => (atual ? (lojaDe(atual) !== 'shopee' || atual.declaracao ? atual.lista : rotate270(atual.lista)) : null), [atual?.lista]);
-  const doMl = !!atual && lojaDe(atual) === 'mercadolivre';
+  const doMl = !!atual && lojaDe(atual) === 'mercadolivre' && !atual.declaracao;
   const lojasDoLote = new Set(pedidos.map(lojaDe));
   const lojaDoLote = lojasDoLote.size === 1 ? [...lojasDoLote][0] : null; // lote misto: sem cor de loja
 
