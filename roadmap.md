@@ -64,3 +64,6 @@
 - Par exato pelo número do Envio, nos dois lados (sem OCR, sem TXT, sem DANFE). SKU, quantidade, cor e tamanho vêm da folha de resumo.
 - Mesmo molde da Shopee em PDF: Girado 10×15, Horizontal e Vertical, com a tabela Variação / Qnt / SKU e o reforço para conferência.
 - Produto sem SKU sai como "SEM SKU" (tamanho e cor na coluna Variação). Avisa se a quantidade da etiqueta não bate com o resumo.
+
+## 03/12/2026 — Login
+- `src/lib/auth.ts` + middleware em `src/start.ts`: sem cookie de sessão assinado, nenhuma página nem `/api/*` (inclui `/api/printnode`) é entregue; tela de login em `/login`, botão Sair (`/logout`). Usuários `atacadodamoda` e `alemdamedia` com hash PBKDF2 (senha não está no repositório). Definir `SESSION_SECRET` (16+ caracteres) nos segredos do Lovable. Trocar a senha: gerar novo sal/hash com `derivar()` e atualizar `USUARIOS`.

@@ -677,6 +677,7 @@ export default function EtiquetaSimplificada() {
             <button className="botao-topo" onClick={() => setModal('visualizador')}>Visualizador</button>
             <button className="botao-topo" onClick={() => setModal('historico')}>Histórico</button>
             <button className="botao-topo" onClick={() => setModal('printnode')}>PrintNode…</button>
+            <a className="botao-topo" href="/logout">Sair</a>
           </div>
         </div>
       </header>

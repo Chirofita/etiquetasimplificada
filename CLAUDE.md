@@ -22,6 +22,8 @@ aparece lá; o site publicado só muda com Publish/Update; a versão portátil d
   PDFs exatos (Shopee com checklist, TikTok) não carregam o OCR; commit do Guilherme 3384735 desenha no modo
   `intent: 'print'` do pdf.js.
 
+- **Login** (`src/lib/auth.ts`, middleware em `src/start.ts`): porteiro no servidor para páginas e `/api/*`; senhas só como hash PBKDF2; precisa de `SESSION_SECRET` no Lovable. Nunca colocar senha em texto no repositório.
+
 ## Armadilhas que já custaram tempo
 - O pdf.js consome o buffer que recebe: sempre passar `bytes.slice()`.
 - Rodar testes fora da pasta do projeto: `bun test --preload ./stub.ts --preload ./stub2.ts <caminho absoluto>` (stubs
