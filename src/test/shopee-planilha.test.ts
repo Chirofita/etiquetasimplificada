@@ -85,4 +85,25 @@ describe('PDF com etiqueta + checklist lado a lado', () => {
     ]);
     expect(r.etiquetas[0].base).toBeGreaterThan(400);
   });
+
+  it('página mista: etiqueta de sempre à esquerda e a dos Correios (PAC) à direita, com DESTINATÁRIO mais abaixo', () => {
+    const dx = 297.5;
+    const pac: PaginaPdf['itens'] = [
+      [437.6, 818.6, 6.7, 'ID pedido:', 30], [473, 818.6, 6.7, '261204AAAA1111', 50], [375.4, 775.9, 9, 'PAC_Industrial', 60],
+      [420.9, 760.2, 8.2, 'AA123456789BR', 60], [308.1, 678.7, 7.5, 'DESTINATÁRIO', 50], [304.8, 668.2, 6.7, 'Fulana de Tal', 50],
+      [308.5, 602.4, 7.5, 'REMETENTE', 40], [374.3, 491.7, 9.7, 'BR260000000001T', 70], [437.6, 413.2, 3.7, 'Corte aqui', 17],
+      [357, 364.1, 6, '261204AAAA1111 package 1', 80], [315.6, 363.4, 7.5, 'ID Pedido', 35],
+      [14.5 + dx, 342, 5.2, '#', 3], [68.9 + dx, 342, 5.2, 'Produto', 20], [122.8 + dx, 342, 5.2, 'SKU', 11], [176.8 + dx, 342, 5.2, 'Variação', 21], [230.7 + dx, 342, 5.2, 'Quantidade', 29],
+      [14.5 + dx, 336, 5.2, '1', 3], [68.9 + dx, 336, 5.2, 'Kit Short', 33], [122.8 + dx, 336, 5.2, '2911-1', 20], [176.8 + dx, 336, 5.2, '36,Azul', 16], [230.7 + dx, 336, 5.2, '1', 3],
+    ];
+    const pagina: PaginaPdf = { largura: 595, altura: 842, itens: [...coluna(0, '261204BBBB2222', 'BR260000000002R', '29220-46'), ...pac, [85.9, 478.2, 7.5, 'DANFE SIMPLIFICADO - ETIQUETA', 100]] };
+    const r = etiquetasDasPaginas([pagina]);
+    expect(r.ignoradas).toBe(0);
+    expect(r.etiquetas.map((e) => [e.id, e.rastreio, e.coluna, e.itens?.[0].sku])).toEqual([
+      ['261204BBBB2222', 'BR260000000002R', 0, '29220-46'],
+      ['261204AAAA1111', 'BR260000000001T', 1, '2911-1'],
+    ]);
+    expect(r.etiquetas[1].destinatario).toBe('Fulana de Tal');
+    expect(r.etiquetas[1].topo).toBe(842);
+  });
 });

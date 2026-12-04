@@ -1,3 +1,10 @@
+# Atualização 04/12
+- [x] Shopee, PDF da Central do Vendedor com página mista (etiqueta de sempre ao lado da etiqueta dos Correios/PAC, em
+      que "DESTINATÁRIO" fica mais abaixo e o "ID pedido" acima dele): as duas etiquetas da página eram ignoradas
+      ("sem ID de pedido ou rastreio legível"). As faixas de cada etiqueta agora são contadas por coluna, a primeira
+      da coluna começa no topo da página e, havendo também o objeto dos Correios (AA123456789BR), vale o rastreio da
+      Shopee (`shopee-planilha.ts`, `etiquetasDasPaginas`). Conferido com o PDF real de 04/12: 22 de 22 lidas.
+
 # Atualização 02/12
 - [x] Mercado Livre: envio sem o campo "NF:" (transportadoras Jet/Imile) liga à DANFE que vem logo depois, conferindo o
       primeiro nome do destinatário (`mercadolivre.ts`, `lerArquivo`).

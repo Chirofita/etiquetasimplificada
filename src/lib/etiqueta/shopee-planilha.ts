@@ -13,6 +13,7 @@ import { lerZip } from './zip';
 const normal = (t: string) => t.normalize('NFKD').replace(/[̀-ͯ]/g, '').toUpperCase();
 const ID_PEDIDO = /^\d{6}[0-9A-Z]{8}$/;
 const RASTREIO = /^[A-Z]{2}\d{9,}[A-Z]{0,2}$/;
+const CORREIOS = /^[A-Z]{2}\d{9}[A-Z]{2}$/;
 
 const decodificar = (t: string) =>
   t.replace(/&(#x[0-9a-f]+|#\d+|lt|gt|amp|quot|apos);/gi, (_, e: string) => {
@@ -148,31 +149,41 @@ export function etiquetasDasPaginas(paginas: PaginaPdf[]): { etiquetas: Etiqueta
     for (const r of [...rotulos].sort((a, b) => a[0] - b[0])) if (!xs.some((x) => Math.abs(x - r[0]) < pagina.largura / 4)) xs.push(r[0]);
     const colunas = Math.max(1, xs.length), larguraColuna = pagina.largura / colunas;
     const colunaDe = (x: number) => Math.min(colunas - 1, Math.max(0, Math.floor(x / larguraColuna)));
-    // Linhas: alturas distintas dos rótulos, de cima para baixo.
-    const ys: number[] = [];
-    for (const r of [...rotulos].sort((a, b) => b[1] - a[1])) if (!ys.some((y) => Math.abs(y - r[1]) < 30)) ys.push(r[1]);
-    ys.forEach((yRotulo, linha) => {
-      const topo = Math.min(altura, yRotulo + 12), limite = linha + 1 < ys.length ? ys[linha + 1] + 12 : 0;
-      for (let coluna = 0; coluna < colunas; coluna++) {
+    // Linhas: alturas distintas dos rótulos, de cima para baixo, contadas EM CADA COLUNA. Há páginas que misturam modelos
+    // lado a lado (a etiqueta de sempre e a dos Correios/PAC, com "DESTINATÁRIO" bem mais abaixo e o "ID pedido" acima
+    // dele): faixas comuns à página cortavam o rastreio de uma e o ID da outra. A primeira etiqueta da coluna começa no
+    // topo da página.
+    const achadas: { linha: number; coluna: number; e: EtiquetaPdf | null }[] = [];
+    for (let coluna = 0; coluna < colunas; coluna++) {
+      const ys: number[] = [];
+      for (const r of rotulos.filter((i) => colunaDe(i[0]) === coluna).sort((a, b) => b[1] - a[1])) if (!ys.some((y) => Math.abs(y - r[1]) < 30)) ys.push(r[1]);
+      ys.forEach((yRotulo, linha) => {
+        const topo = linha === 0 ? altura : Math.min(altura, yRotulo + 12), limite = linha + 1 < ys.length ? ys[linha + 1] + 12 : 0;
         const aqui = pagina.itens.filter((i) => colunaDe(i[0]) === coluna && i[1] < topo && i[1] >= limite);
-        if (!aqui.some((i) => normal(i[3]) === 'DESTINATARIO' && Math.abs(i[1] - yRotulo) < 30)) continue;
         const corte = aqui.find((i) => normal(i[3]).startsWith('CORTE AQUI'));
         const base = corte ? corte[1] + 9 : limite;
         const bloco = aqui.filter((i) => i[1] >= base);
-        const linhaPedido = bloco.find((i) => normal(i[3]) === 'PEDIDO:');
+        const linhaPedido = bloco.find((i) => normal(i[3]) === 'PEDIDO:' || normal(i[3]) === 'ID PEDIDO:');
         const id = bloco.find((i) => ID_PEDIDO.test(i[3].toUpperCase()) && (!linhaPedido || Math.abs(i[1] - linhaPedido[1]) < 3))?.[3].toUpperCase();
-        const rastreio = bloco.find((i) => RASTREIO.test(i[3].toUpperCase()))?.[3].toUpperCase();
+        // A etiqueta dos Correios traz também o objeto dos Correios (AA123456789BR): vale o rastreio da Shopee, se houver.
+        const rastreios = bloco.filter((i) => RASTREIO.test(i[3].toUpperCase())).map((i) => i[3].toUpperCase());
+        const rastreio = rastreios.find((r) => !CORREIOS.test(r)) ?? rastreios[0];
         if (!id || !rastreio) {
-          ignoradas++;
-          continue;
+          achadas.push({ linha, coluna, e: null });
+          return;
         }
         const rotulo = aqui.find((i) => normal(i[3]) === 'DESTINATARIO' && Math.abs(i[1] - yRotulo) < 30)!;
         const destinatario = bloco.filter((i) => i[1] < rotulo[1] - 1 && normal(i[3]) !== 'DESTINATARIO')
           .sort((a, b) => b[1] - a[1] || a[0] - b[0])[0]?.[3]?.trim() ?? '';
         const itens = corte ? itensDoChecklist(aqui.filter((i) => i[1] < base)) : undefined;
-        etiquetas.push({ id, rastreio, pagina: n + 1, topo, base, coluna, colunas, destinatario, ...(itens?.length ? { itens } : {}) });
-      }
-    });
+        achadas.push({ linha, coluna, e: { id, rastreio, pagina: n + 1, topo, base, coluna, colunas, destinatario, ...(itens?.length ? { itens } : {}) } });
+      });
+    }
+    // Mesma ordem de antes: linha a linha, da esquerda para a direita.
+    for (const a of achadas.sort((x, y) => x.linha - y.linha || x.coluna - y.coluna)) {
+      if (a.e) etiquetas.push(a.e);
+      else ignoradas++;
+    }
   });
   return { etiquetas, ignoradas };
 }
