@@ -1,4 +1,11 @@
 # Atualização 04/12
+- [x] Abrir PDF sem travar a tela: a parte pesada do desenho de cada página (tons de cinza, recorte e preto e branco,
+      ~3/4 do tempo) roda num Web Worker (`desenho-worker.ts`, chamado por `desenharFaixaDaPagina`), com as MESMAS
+      funções de `imagem.ts`; o pdf.js continua desenhando na tela. Vale para os 4 PDFs (Shopee, declaração, TikTok,
+      Mercado Livre). Medido com um PDF sintético de 100 etiquetas (50 páginas): antes 50 travadas de 75–116 ms
+      (~3,3 s de tela parada); depois nenhuma tarefa longa, pior travada 13–38 ms, tempo total igual ou menor.
+      Etiquetas idênticas ponto a ponto (mesma soma de conferência dos pixels com e sem o ajudante). Se o ajudante
+      falhar, ele é desligado e a página é desenhada na tela como antes (testado com falha simulada: mesmo resultado).
 - [x] Shopee, PDF da Central do Vendedor com página mista (etiqueta de sempre ao lado da etiqueta dos Correios/PAC, em
       que "DESTINATÁRIO" fica mais abaixo e o "ID pedido" acima dele): as duas etiquetas da página eram ignoradas
       ("sem ID de pedido ou rastreio legível"). As faixas de cada etiqueta agora são contadas por coluna, a primeira

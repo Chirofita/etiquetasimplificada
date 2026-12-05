@@ -12,6 +12,7 @@ import { linhasReforco } from './reforco';
 import { unidadesDe } from './tiktok';
 import { escalar, simbolo } from './gerador';
 import { desenhar, escrever, larguraTexto, pyRound, rotulos, textoDoCampo, type Comando } from './zpl-render';
+import type { PedidoDesenho, RespostaDesenho } from './desenho-worker';
 
 export const ESCALA = 0.62;
 export const ROLO = [816, 1200] as const;
@@ -281,13 +282,66 @@ export async function paginasDoPdf(dados: Uint8Array): Promise<PaginaPdf[]> {
 
 /** Uma faixa da página `numero` desenhada com `largura` pontos de largura (pdf.js no canvas do navegador): da altura
  * `yTopo` até `yBase`, em coordenadas da página (origem embaixo, como as posições de paginasDoPdf). Preto e branco. */
-type PaginaDesenhada = { numero: number; largura: number; w: number; h: number; inteira: Gray; ponto: (y: number) => number };
+// `inteira` fica aqui (sem ajudante) ou no ajudante, guardada pela `chave` (com ajudante).
+type PaginaDesenhada = { numero: number; largura: number; w: number; h: number; inteira: Gray | null; chave: number; ponto: (y: number) => number };
 let abertoPdf: { dados: Uint8Array; doc: { getPage(n: number): Promise<any>; destroy?(): Promise<void> }; tarefa: { destroy(): Promise<void> }; ultima?: PaginaDesenhada } | null = null;
+
+// Ajudante (Web Worker, desenho-worker.ts): os tons de cinza, o recorte e o preto e branco de cada página (a parte
+// pesada: ~3/4 do tempo de abrir um PDF de 100 etiquetas) rodam fora da tela, que não trava. Mesmas funções, mesmo
+// resultado. Sem Worker (testes no Node) ou se ele falhar, tudo é feito aqui mesmo, como antes.
+type Ajudante = { worker: Worker; proximo: number; esperando: Map<number, { ok: (r: RespostaDesenho) => void; erro: (e: Error) => void }> };
+let ajudante: Ajudante | null | undefined;
+let proximaChave = 1;
+
+function pegarAjudante(): Ajudante | null {
+  if (ajudante !== undefined) return ajudante;
+  ajudante = null;
+  if (typeof window === 'undefined' || typeof Worker === 'undefined') return null;
+  try {
+    const worker = new Worker(new URL('./desenho-worker.ts', import.meta.url), { type: 'module' });
+    const a: Ajudante = { worker, proximo: 1, esperando: new Map() };
+    worker.onmessage = (e: MessageEvent<RespostaDesenho>) => {
+      const espera = a.esperando.get(e.data.id);
+      if (!espera) return;
+      a.esperando.delete(e.data.id);
+      if (e.data.erro) espera.erro(new Error(e.data.erro));
+      else espera.ok(e.data);
+    };
+    worker.onerror = (e) => {
+      e.preventDefault();
+      abandonarAjudante(new Error(e.message || 'falha no desenho em segundo plano'));
+    };
+    ajudante = a;
+  } catch {
+    ajudante = null;
+  }
+  return ajudante;
+}
+
+/** Desliga o ajudante (até recarregar a página): o desenho volta a ser feito aqui. */
+function abandonarAjudante(erro: Error) {
+  const a = ajudante;
+  ajudante = null;
+  if (!a) return;
+  a.worker.terminate();
+  for (const espera of a.esperando.values()) espera.erro(erro);
+  a.esperando.clear();
+}
+
+type SemId<T> = T extends unknown ? Omit<T, 'id'> : never;
+function pedir(a: Ajudante, m: SemId<PedidoDesenho>, transferir: Transferable[] = []) {
+  return new Promise<RespostaDesenho>((ok, erro) => {
+    const id = a.proximo++;
+    a.esperando.set(id, { ok, erro });
+    a.worker.postMessage({ ...m, id }, transferir);
+  });
+}
 
 /** Fecha o PDF que desenharFaixaDaPagina deixou aberto entre uma chamada e outra (chamar ao terminar o lote). */
 export async function liberarDesenhos() {
   const a = abertoPdf;
   abertoPdf = null;
+  if (ajudante) pedir(ajudante, { tipo: 'liberar' }).catch(() => {});
   if (a) await a.tarefa.destroy();
 }
 
@@ -318,12 +372,36 @@ export async function desenharFaixaDaPagina(dados: Uint8Array, numero: number, y
       // de tela ele pausa a cada ~15 ms). Medido no PDF real da Central do Vendedor: 3 s -> 0,06-0,16 s por página,
       // com o mesmo desenho ponto a ponto.
       await pagina.render({ canvasContext: ctx, viewport: vista, background: '#fff', intent: 'print' }).promise;
-      d = { numero, largura, w, h, inteira: fromImageData(ctx.getImageData(0, 0, w, h)), ponto: (y: number) => vista.convertToViewportPoint(0, y)[1] };
+      const ponto = (y: number) => vista.convertToViewportPoint(0, y)[1];
+      const a = pegarAjudante();
+      let chave = 0;
+      if (a) {
+        // Os pixels vão para o ajudante sem cópia; ele guarda a página em tons de cinza.
+        const rgba = ctx.getImageData(0, 0, w, h).data;
+        chave = proximaChave++;
+        try {
+          await pedir(a, { tipo: 'pagina', chave, w, h, rgba }, [rgba.buffer]);
+        } catch (e) {
+          abandonarAjudante(e as Error);
+          chave = 0;
+        }
+      }
+      d = { numero, largura, w, h, inteira: chave ? null : fromImageData(ctx.getImageData(0, 0, w, h)), chave, ponto };
       aberto.ultima = d;
     }
     const topo = Math.max(0, Math.floor(d.ponto(yTopo)));
     const base = Math.min(d.h, Math.ceil(d.ponto(yBase)));
-    return threshold(crop(d.inteira, 0, topo, d.w, base), 160);
+    if (d.inteira) return threshold(crop(d.inteira, 0, topo, d.w, base), 160);
+    try {
+      if (!ajudante) throw new Error('ajudante desligado');
+      const r = await pedir(ajudante, { tipo: 'faixa', chave: d.chave, topo, base });
+      return new Gray(r.w!, r.h!, r.d!);
+    } catch (e) {
+      // O ajudante falhou depois de receber a página: desliga e redesenha a página aqui, como antes.
+      abandonarAjudante(e as Error);
+      aberto.ultima = undefined;
+      return desenharFaixaDaPagina(dados, numero, yTopo, yBase, largura);
+    }
   } catch (e) {
     await liberarDesenhos();
     throw e;
