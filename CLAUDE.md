@@ -29,7 +29,7 @@ aparece lá; o site publicado só muda com Publish/Update; a versão portátil d
   (`organizarPorLoja`, `ordemDeSaida` em `src/lib/atualizacao.ts`; vale para a numeração e para a saída). Conferido com um lote real
   de 50 pedidos e um de 300, sem pedido trocado ou perdido. Ver `roadmap.md`.
 
-- **RAR** (07/12, **ainda não está no `main`**): `src/lib/etiqueta/rar.ts` + `zip.ts` abrem .rar como o ZIP (também RAR dentro de ZIP e o contrário),
+- **RAR** (07/12, no `main` desde o commit 83b465f; falta publicar e conferir no Lovable): `src/lib/etiqueta/rar.ts` + `zip.ts` abrem .rar como o ZIP (também RAR dentro de ZIP e o contrário),
   com `node-unrar-js` 2.0.2 carregado só na primeira vez e o `.wasm` do jsDelivr. 18 testes com extrator de mentira (`usarUnrar`); a biblioteca de
   verdade nunca rodou aqui (sem rede). Primeira conferência: abrir o RAR real do TikTok Shop no Lovable (33 pedidos). Ver `roadmap.md`.
 
