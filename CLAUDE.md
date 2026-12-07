@@ -29,6 +29,10 @@ aparece lá; o site publicado só muda com Publish/Update; a versão portátil d
   (`organizarPorLoja`, `ordemDeSaida` em `src/lib/atualizacao.ts`; vale para a numeração e para a saída). Conferido com um lote real
   de 50 pedidos e um de 300, sem pedido trocado ou perdido. Ver `roadmap.md`.
 
+- **RAR** (07/12, **ainda não está no `main`**): `src/lib/etiqueta/rar.ts` + `zip.ts` abrem .rar como o ZIP (também RAR dentro de ZIP e o contrário),
+  com `node-unrar-js` 2.0.2 carregado só na primeira vez e o `.wasm` do jsDelivr. 18 testes com extrator de mentira (`usarUnrar`); a biblioteca de
+  verdade nunca rodou aqui (sem rede). Primeira conferência: abrir o RAR real do TikTok Shop no Lovable (33 pedidos). Ver `roadmap.md`.
+
 - **Login** (`src/lib/auth.ts`, middleware em `src/start.ts`): porteiro no servidor para páginas e `/api/*`; senhas só como hash PBKDF2; precisa de `SESSION_SECRET` no Lovable. Nunca colocar senha em texto no repositório.
 
 ## Armadilhas que já custaram tempo
@@ -45,4 +49,4 @@ aparece lá; o site publicado só muda com Publish/Update; a versão portátil d
 - Dicas na tela de abrir: texto "PDF é o recomendado", aviso nos formatos menos seguros (checklist por OCR) e linha
   "N etiquetas lidas, N com checklist".
 - Visualizador como aba em vez de janela; colar lista de IDs para achar o pedido que falta (30 impressas, 29 enviadas).
-- Teste de ponta a ponta no navegador real do usuário (aqui só foi possível com Chromium de teste e OCR simulado).
+- Teste de ponta a ponta no navegador real do usuário (aqui só foi possível com Chromium de teste e OCR simulado; para o RAR, conferir o build com `node-unrar-js` e a abertura do .rar).

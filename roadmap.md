@@ -110,5 +110,23 @@
   marcou "reforço travado" e a etiqueta saiu certa. Lote de 300 pedidos: sem erro. OCR e leitor de códigos usados na verificação
   foram o Tesseract e o OpenCV instalados no servidor, não o tesseract.js e o zxing-wasm do site: o resultado no navegador pode variar.
 - Achados: o ZIP do TikTok traz o mesmo lote em TXT e em PDF (abrir os dois imprime tudo duas vezes); o PDF da NF-e é recusado com a
-  mensagem do Controle.pdf do Mercado Livre (confusa); RAR não é aberto (é preciso extrair); no Horizontal, o Mercado Livre continua
+  mensagem do Controle.pdf do Mercado Livre (confusa); RAR não era aberto (resolvido no mesmo dia, abaixo); no Horizontal, o Mercado Livre continua
   no layout único 816 × 1200.
+
+## 07/12/2026 — RAR aberto direto, como o ZIP (ainda não testado com a biblioteca de verdade)
+- O arquivo "Shipping label + Packing slip" do TikTok Shop baixa em .rar. Antes: "RAR não é aceito". Agora `abrirZips` troca o RAR pelos
+  arquivos de dentro, igual ao ZIP (origem = nome do RAR; avisos "lote.rar › arquivo.txt"). Vale também RAR dentro de ZIP e ZIP dentro
+  de RAR (até 3 níveis, como antes). O formato é reconhecido pela assinatura do arquivo, não pelo nome (RAR chamado .zip abre).
+- `src/lib/etiqueta/rar.ts`: usa a biblioteca `node-unrar-js` 2.0.2 (unrar oficial em WebAssembly, MIT, versão fixa no `package.json`). É
+  carregada só na primeira vez que se abre um RAR (importação dinâmica); o `.wasm` (parte dos ~612 kB do pacote) vem do jsDelivr, na mesma versão, e fica
+  guardado enquanto a página estiver aberta. O conteúdo do RAR nunca sai do navegador.
+- Mesmos limites do ZIP (25 MB por arquivo, 200 MB no total, 1000 arquivos), conferidos pelo tamanho do cabeçalho ANTES de descompactar;
+  só TXT, ZPL, PDF, XLSX e pacotes de dentro são descompactados. Recusados com mensagem própria: RAR com senha, danificado, grande
+  demais para a memória, e a falta de internet na primeira vez (diz para extrair o RAR e abrir o arquivo de dentro). RAR em várias
+  partes (.part1.rar) não é suportado pela biblioteca: cai em "danificado ou incompleto".
+- Testes: `src/test/rar.test.ts` (18), com um extrator de mentira no mesmo contrato da biblioteca (`usarUnrar`, como `usarPdfjs`): assinatura,
+  limites, senha, nomes com `\`, __MACOSX, RAR dentro de ZIP e o contrário, mensagens de erro. A mensagem do ZIP "nenhum TXT, ZPL ou PDF
+  dentro do ZIP." continua igual. NÃO verificado: a biblioteca de verdade (sem rede aqui para instalar). O RAR real do usuário foi
+  reconhecido como RAR5 pela assinatura e tem 33 pedidos do TikTok Shop em TXT que não estão no ZIP do mesmo dia.
+- Para conferir no Lovable: abrir o .rar sozinho (esperado: 33 pedidos do TikTok Shop) e junto com os ZIPs do lote de 50 (esperado: 83,
+  na ordem Shopee, TikTok Shop, Mercado Livre). Se a primeira abertura falhar, a mensagem na tela diz o motivo.

@@ -4,6 +4,10 @@
 // certos ficam no diretório central); o ZIP feito pelo Windows guarda sem compressão e grava os nomes na página de
 // código do DOS (CP850: "Padrão" com o "ã" num byte só). Só "stored" e "deflate", sem senha, sem ZIP64.
 // O conteúdo é conferido pelo CRC-32 e o tamanho descompactado é limitado (proteção contra ZIP-bomba).
+// RAR (rar.ts) abre igual: o arquivo escolhido, ou dentro de um ZIP, e ZIP dentro de RAR. O formato vem da assinatura do
+// arquivo (não do nome): um RAR chamado .zip, ou o contrário, abre do mesmo jeito.
+
+import { eRar, eZip, lerRar } from './rar';
 
 export const LIMITE_ENTRADA = 25 * 1024 * 1024; // o mesmo limite de cada arquivo aberto
 export const LIMITE_TOTAL = 200 * 1024 * 1024;
@@ -131,20 +135,30 @@ export async function lerZip(zip: Uint8Array, restante = LIMITE_TOTAL): Promise<
 }
 
 const ehZip = (nome: string) => /\.zip$/i.test(nome);
+const ehRar = (nome: string) => /\.rar$/i.test(nome);
+const ehPacote = (nome: string) => ehZip(nome) || ehRar(nome);
+/** ZIP ou RAR, pela assinatura do arquivo; sem assinatura conhecida, pelo nome. */
+const formatoDe = (bytes: Uint8Array, nome: string): 'zip' | 'rar' => (eRar(bytes) ? 'rar' : eZip(bytes) ? 'zip' : ehRar(nome) ? 'rar' : 'zip');
 
-/** Os arquivos úteis (TXT, ZPL e PDF) de um ZIP, inclusive dos ZIPs dentro dele. Ignora o que não é útil e a pasta
+/** Os arquivos úteis (TXT, ZPL e PDF) de um ZIP ou RAR, inclusive dos ZIPs e RARs dentro dele. Ignora o que não é útil e a pasta
  * de sistema do Mac (__MACOSX). Devolve também quantos arquivos foram ignorados. */
 export async function extrairZip(zip: Uint8Array, nomeZip: string): Promise<{ arquivos: Extraido[]; ignorados: number }> {
   const arquivos: Extraido[] = [];
   let ignorados = 0;
   let restante = LIMITE_TOTAL;
   const abrir = async (bytes: Uint8Array, caminho: string, nivel: number) => {
-    for (const e of await lerZip(bytes, restante)) {
+    let itens: { nome: string; dados: Uint8Array }[];
+    if (formatoDe(bytes, caminho) === 'rar') {
+      const r = await lerRar(bytes, restante, LIMITE_ENTRADA);
+      itens = r.entradas;
+      ignorados += r.ignorados;
+    } else itens = await lerZip(bytes, restante);
+    for (const e of itens) {
       restante -= e.dados.length;
       const base = e.nome.split('/').pop() ?? e.nome;
       if (e.nome.startsWith('__MACOSX/') || base.startsWith('._')) continue;
       const nome = `${caminho} › ${base}`;
-      if (ehZip(base)) {
+      if (ehPacote(base)) {
         if (nivel >= PROFUNDIDADE) throw new Error(`ZIP dentro de ZIP demais (${nome}).`);
         await abrir(e.dados, nome, nivel + 1);
       } else if (UTEIS.test(base)) arquivos.push({ nome, dados: e.dados });
@@ -155,20 +169,22 @@ export async function extrairZip(zip: Uint8Array, nomeZip: string): Promise<{ ar
   return { arquivos, ignorados };
 }
 
-/** Troca os ZIPs escolhidos pelos arquivos de dentro (com o nome do ZIP de origem). ZIP que não abre vira recusa. */
+/** Troca os ZIPs e RARs escolhidos pelos arquivos de dentro (com o nome do pacote de origem). O que não abre vira recusa. */
 export async function abrirZips(escolhidos: File[]): Promise<{ arquivos: { arquivo: File; origem: string }[]; recusados: string[]; ignorados: number }> {
   const arquivos: { arquivo: File; origem: string }[] = [];
   const recusados: string[] = [];
   let ignorados = 0;
   for (const f of escolhidos) {
-    if (!ehZip(f.name)) {
+    if (!ehPacote(f.name)) {
       arquivos.push({ arquivo: f, origem: f.name });
       continue;
     }
     try {
-      if (f.size > LIMITE_TOTAL) throw new Error('ZIP maior que 200 MB.');
-      const r = await extrairZip(new Uint8Array(await f.arrayBuffer()), f.name);
-      if (!r.arquivos.length) throw new Error('nenhum TXT, ZPL ou PDF dentro do ZIP.');
+      if (f.size > LIMITE_TOTAL) throw new Error(`${ehRar(f.name) ? 'RAR' : 'ZIP'} maior que 200 MB.`);
+      const bytes = new Uint8Array(await f.arrayBuffer());
+      const tipo = formatoDe(bytes, f.name) === 'rar' ? 'RAR' : 'ZIP';
+      const r = await extrairZip(bytes, f.name);
+      if (!r.arquivos.length) throw new Error(`nenhum TXT, ZPL ou PDF dentro do ${tipo}.`);
       for (const e of r.arquivos) arquivos.push({ arquivo: new File([e.dados as BlobPart], e.nome), origem: f.name });
       ignorados += r.ignorados;
     } catch (e) {
