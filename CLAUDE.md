@@ -25,6 +25,10 @@ aparece lá; o site publicado só muda com Publish/Update; a versão portátil d
 - **Shopee "ZPL + Declaração de Conteúdo"** (07/12): agora no mesmo layout das outras (SKU, "Rastreio", tabela Variação | Qnt | SKU
   e reforço; três orientações), com os bens lidos da declaração. Até 3 itens no Girado/Horizontal. Ver `roadmap.md`.
 
+- **Lote misto** (07/12): arquivos de lojas diferentes abertos juntos ficam em blocos Shopee → TikTok Shop → Mercado Livre
+  (`organizarPorLoja`, `ordemDeSaida` em `src/lib/atualizacao.ts`; vale para a numeração e para a saída). Conferido com um lote real
+  de 50 pedidos e um de 300, sem pedido trocado ou perdido. Ver `roadmap.md`.
+
 - **Login** (`src/lib/auth.ts`, middleware em `src/start.ts`): porteiro no servidor para páginas e `/api/*`; senhas só como hash PBKDF2; precisa de `SESSION_SECRET` no Lovable. Nunca colocar senha em texto no repositório.
 
 ## Armadilhas que já custaram tempo
@@ -36,6 +40,8 @@ aparece lá; o site publicado só muda com Publish/Update; a versão portátil d
 - Não reescrever o histórico do git; enviar para `main` com push normal.
 
 ## Em aberto / ideias não pedidas
+- Lote misto: avisar quando o mesmo pedido do TikTok entra em TXT e em PDF (o ZIP traz os dois; abrir os dois duplica as etiquetas);
+  mensagem própria para o PDF da NF-e (hoje sai a do Controle.pdf do Mercado Livre).
 - Dicas na tela de abrir: texto "PDF é o recomendado", aviso nos formatos menos seguros (checklist por OCR) e linha
   "N etiquetas lidas, N com checklist".
 - Visualizador como aba em vez de janela; colar lista de IDs para achar o pedido que falta (30 impressas, 29 enviadas).

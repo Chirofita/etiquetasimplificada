@@ -25,7 +25,7 @@ import { Visualizador, imagemDoPedido, type FormatoVisualizador, type TipoEtique
 import { PrintNodeConfig } from '@/components/etiqueta/PrintNodeConfig';
 import { Button } from '@/components/ui/button';
 import { Moon, Sun, X } from 'lucide-react';
-import { FILTROS, alternarFiltro, correspondeFiltro, naoSalvos, ordemDeSaida, pendencias, planejarNumero, imagemNumerada, proximaPendencia, zplNumerado, type FiltroLote } from '@/lib/atualizacao';
+import { FILTROS, alternarFiltro, correspondeFiltro, naoSalvos, ordemDeSaida, organizarPorLoja, pendencias, planejarNumero, imagemNumerada, proximaPendencia, zplNumerado, type FiltroLote } from '@/lib/atualizacao';
 
 type Aba = 'lote' | 'etiqueta' | 'envio' | 'lista' | 'controle';
 const ABAS: [Aba, string][] = [
@@ -425,6 +425,8 @@ export default function EtiquetaSimplificada() {
     if (etiquetasSemId) recusados.push(`Etiquetas do PDF: ${etiquetasSemId} sem ID de pedido ou rastreio legível foram ignoradas.`);
     if (!lista.length)
       return setAviso({ tipo: 'erro', texto: recusados.length ? `Arquivo não suportado:\n${recusados.join('\n')}` : 'PDF lido, mas falta o TXT das etiquetas: selecione o TXT e o PDF juntos (ou abra o ZIP baixado).' });
+    // Lote com mais de uma loja: Shopee, TikTok Shop e Mercado Livre, nessa ordem (dentro de cada loja, a ordem dos arquivos).
+    lista.splice(0, lista.length, ...organizarPorLoja(lista));
     if (lista.length > LIMITE_PEDIDOS) return setAviso({ tipo: 'erro', texto: `${lista.length} pedidos: o limite é ${LIMITE_PEDIDOS} por vez. Abra menos arquivos.` });
     const avisos: string[] = [];
     if (recusados.length) avisos.push(`Alguns arquivos não foram abertos (os demais foram abertos normalmente):\n${recusados.join('\n')}`);
@@ -759,7 +761,10 @@ export default function EtiquetaSimplificada() {
                 <span>Resumo .txt</span>
                 <Pilulas<boolean> opcoes={[[true, 'Gerar'], [false, 'Não gerar']]} valor={gerarResumo} mudar={setGerarResumo} />
                 <span>Ordem</span>
-                <Pilulas<boolean> opcoes={[[true, 'Agrupada por SKU e tamanho'], [false, 'Do arquivo']]} valor={agrupada} mudar={setAgrupada} />
+                <span className="flex flex-wrap items-center gap-2">
+                  <Pilulas<boolean> opcoes={[[true, 'Agrupada por SKU e tamanho'], [false, 'Do arquivo']]} valor={agrupada} mudar={setAgrupada} />
+                  <span className="text-xs text-marca-suave">Sempre Shopee, TikTok Shop e Mercado Livre, nessa ordem.</span>
+                </span>
                 <span>Numerar</span>
                 <Pilulas<boolean> opcoes={[[true, '1/100 no canto'], [false, 'Não numerar']]} valor={numerar} mudar={mudarNumeracao} />
                 <span>Letras</span>

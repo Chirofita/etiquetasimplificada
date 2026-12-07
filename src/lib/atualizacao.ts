@@ -131,10 +131,29 @@ function comparar(a: Chave, b: Chave): number {
   return a.length - b.length;
 }
 
-export function ordemDeSaida<T extends { controle?: { resumo: string } | null }>(items: T[], agrupada: boolean): T[] {
-  if (!agrupada) return [...items];
-  const chaves = items.map((item, i) => ({ item, i, k: chaveDeOrdem(item.controle?.resumo ?? '') }));
-  return chaves.sort((a, b) => comparar(a.k, b.k) || a.i - b.i).map((x) => x.item);
+// Lojas na ordem do lote e da saída: Shopee, TikTok Shop, Mercado Livre. Loja ausente = Shopee (como em lojaDe).
+export const ORDEM_DAS_LOJAS = ['shopee', 'tiktok', 'mercadolivre'] as const;
+export function posicaoDaLoja(loja?: string): number {
+  const i = ORDEM_DAS_LOJAS.indexOf((loja ?? 'shopee') as (typeof ORDEM_DAS_LOJAS)[number]);
+  return i < 0 ? 0 : i;
+}
+
+/** Abre-se um lote com arquivos de lojas diferentes: Shopee primeiro, depois TikTok Shop, depois Mercado Livre. A
+ * ordenação é estável (dentro de cada loja fica a ordem dos arquivos) e os pedidos são renumerados em sequência. */
+export function organizarPorLoja<T extends { loja?: string; numero: number }>(pedidos: T[]): T[] {
+  return pedidos
+    .map((p, i) => ({ p, i }))
+    .sort((a, b) => posicaoDaLoja(a.p.loja) - posicaoDaLoja(b.p.loja) || a.i - b.i)
+    .map((x, i) => ({ ...x.p, numero: i + 1 }));
+}
+
+/** Ordem da saída: primeiro por loja (Shopee, TikTok Shop, Mercado Livre); dentro de cada loja, agrupada por produto
+ * (SKU e tamanho) ou, sem agrupar, na ordem do lote. Estável. */
+export function ordemDeSaida<T extends { controle?: { resumo: string; loja?: string } | null }>(items: T[], agrupada: boolean): T[] {
+  const chaves = items.map((item, i) => ({
+    item, i, loja: posicaoDaLoja(item.controle?.loja), k: agrupada ? chaveDeOrdem(item.controle?.resumo ?? '') : ([] as Chave),
+  }));
+  return chaves.sort((a, b) => a.loja - b.loja || comparar(a.k, b.k) || a.i - b.i).map((x) => x.item);
 }
 
 // Número da etiqueta no lote ("1/100") — como no programa de desktop (numeracao.py): no canto superior direito na

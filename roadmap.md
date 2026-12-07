@@ -96,3 +96,19 @@
   Falta imprimir um lote real e um pedido real com vários itens.
 - Observação: o código de barras da faixa "DANFE simplificado" (44 dígitos) perde a leitura na redução a 2/3 do modo girado
   (no desktop em Python foi corrigido refazendo as barras); aqui não foi mexido.
+
+## 07/12/2026 — Lote misto: Shopee, TikTok Shop e Mercado Livre, nessa ordem
+- Ao abrir arquivos de lojas diferentes juntos, o lote passa a ficar em blocos: Shopee, depois TikTok Shop, depois Mercado Livre
+  (`organizarPorLoja`, em `atualizacao.ts`). Dentro de cada loja fica a ordem dos arquivos; os pedidos são renumerados em sequência.
+- A saída (TXT, PDF, PNG e PrintNode) usa a mesma ordem: a loja é a primeira chave de `ordemDeSaida`; dentro de cada loja vale a
+  opção "Agrupada por SKU e tamanho" ou "Do arquivo". Pedido sem loja registrada (histórico antigo) conta como Shopee.
+- Testes: `src/test/ordem-lojas.test.ts` (ordem, 300 pedidos sem perder, repetir ou trocar de loja, histórico antigo).
+- Conferido com um lote real de 50 pedidos (11 Shopee, 34 TikTok Shop, 5 Mercado Livre; arquivos abertos fora de ordem) no Chrome,
+  com o fluxo de abrir copiado da página: 0 pedidos trocados ou perdidos, blocos na ordem certa, numeração 1 a 50. TikTok em PDF e
+  Mercado Livre bateram 100% com uma leitura independente dos mesmos PDFs; o TikTok em TXT (imagem + OCR) bateu 17 de 17 com o PDF
+  do mesmo pedido. Shopee em TXT: etiquetas conferidas contra a lista original; onde o SKU do cabeçalho foi lido errado o sistema
+  marcou "reforço travado" e a etiqueta saiu certa. Lote de 300 pedidos: sem erro. OCR e leitor de códigos usados na verificação
+  foram o Tesseract e o OpenCV instalados no servidor, não o tesseract.js e o zxing-wasm do site: o resultado no navegador pode variar.
+- Achados: o ZIP do TikTok traz o mesmo lote em TXT e em PDF (abrir os dois imprime tudo duas vezes); o PDF da NF-e é recusado com a
+  mensagem do Controle.pdf do Mercado Livre (confusa); RAR não é aberto (é preciso extrair); no Horizontal, o Mercado Livre continua
+  no layout único 816 × 1200.
