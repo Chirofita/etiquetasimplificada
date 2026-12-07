@@ -81,3 +81,18 @@
 
 ## 03/12/2026 — Login
 - `src/lib/auth.ts` + middleware em `src/start.ts`: sem cookie de sessão assinado, nenhuma página nem `/api/*` (inclui `/api/printnode`) é entregue; tela de login em `/login`, botão Sair (`/logout`). Usuários `atacadodamoda` e `alemdamedia` com hash PBKDF2 (senha não está no repositório). Definir `SESSION_SECRET` (16+ caracteres) nos segredos do Lovable. Trocar a senha: gerar novo sal/hash com `derivar()` e atualizar `USUARIOS`.
+
+## 07/12/2026 — Shopee "ZPL + Declaração de Conteúdo": mesmo layout das outras etiquetas
+- A etiqueta deste modelo deixou de ter layout próprio (envio girado + declaração em pé + faixa) e passou a sair como as demais
+  Shopee em PDF: `SKU:`, "Rastreio <código>" (no lugar do "ID Pedido", que a declaração não traz), tabela Variação | Qnt | SKU e
+  reforço para conferência, nas três orientações (Girado 10×15, Horizontal e Vertical). Usa `juntarChecklist` com o novo
+  `rotuloId`; os bens vêm do texto da declaração (sem OCR, sem trava).
+- A variação numérica que a declaração imprime como decimal ("44.0") aparece como "44" (`variacaoLimpa`, só para "<número>.0").
+- A aba "Declaração (PDF)" continua mostrando o desenho original da declaração para conferir. `comporDeclaracao` (layout antigo)
+  ficou em `declaracao.ts` sem uso.
+- Limites, iguais aos das outras Shopee em PDF: até 3 itens por etiqueta no Girado/Horizontal (com 4 ou mais, o aviso manda usar o
+  Vertical com altura maior); no Vertical a etiqueta de 1218 pontos precisa de altura acima de 1280 (testado com 1400).
+- Testes: `src/test/declaracao-montagem.test.ts`. Conferido no Chrome com o TXT e o PDF reais (1 pedido), lendo o PDF com o pdf.js.
+  Falta imprimir um lote real e um pedido real com vários itens.
+- Observação: o código de barras da faixa "DANFE simplificado" (44 dígitos) perde a leitura na redução a 2/3 do modo girado
+  (no desktop em Python foi corrigido refazendo as barras); aqui não foi mexido.

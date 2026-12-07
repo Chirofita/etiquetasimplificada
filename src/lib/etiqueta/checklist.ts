@@ -220,6 +220,8 @@ export interface OpcoesChecklist {
   altura: number;
   sku: string;
   resumo: string | null;
+  /** Rótulo do identificador impresso acima da tabela (padrão "ID Pedido"; a declaração de conteúdo usa "Rastreio"). */
+  rotuloId?: string;
 }
 
 /** Etiqueta do pedido do checklist no layout de sempre: horizontal (1728 × 1248, girada para o rolo 10×15 em
@@ -230,7 +232,7 @@ export function juntarChecklist(envio: Gray, c: Pick<Checklist, 'id' | 'itens'>,
   if (!skuVal) throw new Error('Informe o SKU antes de gerar a etiqueta.');
   const altura = o.orientacao === 'horizontal-rolo' ? 1248 : o.altura || (o.orientacao === 'vertical' ? 1280 : 1248);
   if (!Number.isInteger(altura) || altura < 1200 || altura > 2400) throw new Error('A altura deve estar entre 1200 e 2400 pontos.');
-  const textoId = `ID Pedido ${c.id}`;
+  const textoId = `${o.rotuloId ?? 'ID Pedido'} ${c.id}`;
 
   if (o.orientacao === 'vertical') {
     const compacto = compactar(envio);

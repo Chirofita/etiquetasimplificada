@@ -1,4 +1,4 @@
-# Contexto para continuar o trabalho (atualizado em 03/12/2026)
+# Contexto para continuar o trabalho (atualizado em 07/12/2026)
 
 Leia também `AGENTS.md` (regras do projeto) e `roadmap.md` (histórico por data). Este arquivo resume o que foi feito
 na conversa anterior e o que ainda está em aberto. O projeto é privado, ligado ao Lovable (o que entra no `main`
@@ -21,6 +21,9 @@ aparece lá; o site publicado só muda com Publish/Update; a versão portátil d
 - **Velocidade**: o PDF é aberto uma vez e a página desenhada é reaproveitada (`desenharFaixaDaPagina`, `liberarDesenhos`);
   PDFs exatos (Shopee com checklist, TikTok) não carregam o OCR; commit do Guilherme 3384735 desenha no modo
   `intent: 'print'` do pdf.js.
+
+- **Shopee "ZPL + Declaração de Conteúdo"** (07/12): agora no mesmo layout das outras (SKU, "Rastreio", tabela Variação | Qnt | SKU
+  e reforço; três orientações), com os bens lidos da declaração. Até 3 itens no Girado/Horizontal. Ver `roadmap.md`.
 
 - **Login** (`src/lib/auth.ts`, middleware em `src/start.ts`): porteiro no servidor para páginas e `/api/*`; senhas só como hash PBKDF2; precisa de `SESSION_SECRET` no Lovable. Nunca colocar senha em texto no repositório.
 

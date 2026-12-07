@@ -13,7 +13,7 @@ import { celulas, travados, travarTiktok } from './trava';
 import * as layout from './layout';
 import * as letras from './letras';
 import * as mercadolivre from './mercadolivre';
-import { comporDeclaracao, recorteDaDeclaracao, resumoDaDeclaracao, type Declaracao } from './declaracao';
+import { recorteDaDeclaracao, resumoDaDeclaracao, type Declaracao } from './declaracao';
 import * as tiktok from './tiktok';
 import * as tiktokPdf from './tiktok-pdf';
 
@@ -163,10 +163,14 @@ export function montar(p: Pedido, cfg: Configuracao): Pick<Pedido, 'resultado' |
       resultado = juntarChecklist(p.envio, dados, { orientacao: cfg.orientacao, altura: cfg.altura, sku: p.sku, resumo: controle?.resumo ?? '' });
       if (controle) controle.listaExtra = false; // todos os produtos estão na tabela da própria etiqueta
     } else if (p.declaracao) {
-      // Shopee com a declaração em PDF: layout único no rolo 10x15 (envio girado, declaração e faixa).
-      if (!p.declaracao.recorte) throw new Error('A declaração de conteúdo ainda não foi desenhada. Clique em Reprocessar.');
-      resultado = comporDeclaracao(p.envio, p.declaracao.recorte, controle?.resumo ?? '', p.sku);
-      if (controle) controle.listaExtra = false; // os bens estão na própria declaração impressa
+      // Shopee com a declaração em PDF: o mesmo layout e as mesmas orientações do modelo de sempre (SKU, tabela
+      // Variação | Qnt | SKU e reforço), com os bens lidos do texto da declaração e o rastreio no lugar do "ID Pedido".
+      const dados = p.declaracao.dados;
+      if (!dados) throw new Error('A declaração de conteúdo ainda não foi ligada a este pedido. Clique em Reprocessar.');
+      resultado = juntarChecklist(p.envio, { id: dados.rastreio, itens: dados.itens }, {
+        orientacao: cfg.orientacao, altura: cfg.altura, sku: p.sku, resumo: controle?.resumo ?? '', rotuloId: 'Rastreio',
+      });
+      if (controle) controle.listaExtra = false; // todos os bens estão na tabela da própria etiqueta
     } else if (loja === 'mercadolivre') {
       // Mercado Livre: layout único no rolo 10x15 (a orientação escolhida não muda nada), como no desktop.
       if (!p.ml?.pecas) throw new Error('A etiqueta do Mercado Livre ainda não foi desenhada. Clique em Reprocessar.');
@@ -190,7 +194,7 @@ export function montar(p: Pedido, cfg: Configuracao): Pick<Pedido, 'resultado' |
       // A declaração em PDF também é texto exato.
       if (loja !== 'mercadolivre' && !p.declaracao && !controle.exato) controle.travados = travados(p.lista, controle.resumo, p.sku, loja);
       controle.loja = loja;
-      controle.girada = (loja === 'mercadolivre' && !p.declaracao) || (!!p.declaracao && !p.declaracao.checklist) || cfg.orientacao === 'horizontal-rolo';
+      controle.girada = (loja === 'mercadolivre' && !p.declaracao) || cfg.orientacao === 'horizontal-rolo';
     }
     return { resultado, erro: '', controle };
   } catch (e) {

@@ -3,9 +3,10 @@
 // barras do envio é o mesmo "Código de Rastreamento" escrito na declaração; SKU, variação e quantidade vêm do texto.
 // Medido no arquivo real de 26/11 (1 pedido): rastreio do envio = rastreio do PDF.
 //
-// Etiqueta 10x15 (816 × 1200): o envio reduzido a 2/3 e girado (como no modo girado da Shopee, com o código de barras
-// principal reduzido em fase), embaixo a declaração (remetente, destinatário e a tabela dos bens, do PDF, em pé) e a
-// faixa com SKU, variação e quantidade.
+// Etiqueta: desde 07/12/2026 sai no mesmo layout das outras (`juntarChecklist`, em checklist.ts): SKU, tabela Variação |
+// Qnt | SKU e reforço, com os bens lidos daqui e as três orientações. O desenho da declaração (recorteDaDeclaracao)
+// continua servindo à aba "Declaração (PDF)" para conferir. `comporDeclaracao` é o layout antigo do rolo 10x15 (envio
+// girado a 2/3, declaração em pé e faixa); o lote não o usa mais, mas ele fica aqui.
 import { Gray, crop, fillBox, line, paste, resizeLanczos, rotate270, threshold } from './imagem';
 import { localizarBarras, reduzirBarras } from './rolo';
 import { desenharFaixa, desenharFaixaDaPagina, ROLO, type PaginaPdf } from './mercadolivre';
@@ -25,6 +26,9 @@ export interface Declaracao {
   topo: number;
   base: number;
 }
+
+/** A declaração imprime variação numérica como decimal ("44.0"): na etiqueta aparece "44". Só vale para "<número>.0". */
+export const variacaoLimpa = (v: string) => v.trim().replace(/^(\d+)\.0+$/, '$1');
 
 const normal = (t: string) => t.normalize('NFKD').replace(/[̀-ͯ]/g, '').toUpperCase();
 const TITULO = 'DECLARACAO DE CONTEUDO';
@@ -89,11 +93,12 @@ export function declaracoesDasPaginas(paginas: PaginaPdf[]): { declaracoes: Decl
         campos[c] = campos[c] ? `${campos[c]} ${i[3]}` : i[3];
       }
       if (campos.n && /^\d+$/.test(campos.n.trim()))
-        bens.push({ sku: campos.sku ?? '', descricao: campos.descricao ?? '', variacao: campos.variacao ?? '', quantidade: (campos.quantidade ?? '').replace(/\D/g, '') });
+        bens.push({ sku: campos.sku ?? '', descricao: campos.descricao ?? '', variacao: variacaoLimpa(campos.variacao ?? ''), quantidade: (campos.quantidade ?? '').replace(/\D/g, '') });
       else if (bens.length) {
         // Continuação (texto que quebrou de linha) do bem anterior.
         const b = bens[bens.length - 1];
         for (const c of ['sku', 'descricao', 'variacao'] as const) if (campos[c]) b[c] = `${b[c]} ${campos[c]}`.trim();
+        b.variacao = variacaoLimpa(b.variacao);
       }
     }
     // Destinatário: o "NOME:" mais à direita (coluna do destinatário) e o que vem depois dele, na mesma linha.
