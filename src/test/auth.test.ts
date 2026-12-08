@@ -1,8 +1,8 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, test } from 'vitest';
 import { USUARIOS, autenticar, criarSessao, derivar, lerSessao, verificarCom } from '../lib/auth';
 
 const segredo = 'segredo-de-teste-0123456789';
-const SENHA = process.env.SENHA_TESTE ?? '';
+const SENHA = process.env['SENHA_TESTE'] ?? '';
 const base = 'https://app.exemplo.com';
 const agora = () => 1_800_000_000_000;
 const cfg = { segredo, agora, espera: 0 };
@@ -27,7 +27,7 @@ describe('senhas', () => {
     expect(await verificarCom(USUARIOS, 'constructor', 'qualquer')).toBeNull();
     expect(await verificarCom(USUARIOS, 'atacadodamoda', 'errada')).toBeNull();
   });
-  test.if(!!SENHA)('senha correta confere, com maiúsculas no usuário', async () => {
+  test.runIf(!!SENHA)('senha correta confere, com maiúsculas no usuário', async () => {
     expect(await verificarCom(USUARIOS, 'AtacadoDaModa', SENHA)).toBe('atacadodamoda');
     expect(await verificarCom(USUARIOS, 'alemdamedia', SENHA)).toBe('alemdamedia');
   });
