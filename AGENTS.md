@@ -33,3 +33,4 @@ use the editor.
 - The / route uses ssr:false because the label tool is browser-only (OCR, IndexedDB, wasm).
 - PrintNode calls go through the /api/printnode/$ server route, which adds the PRINTNODE_API_KEY secret; only GET printers and POST printjobs are forwarded.
 - Keep output numbering and batch-filter rules in the browser-safe update module, separate from calibrated label assembly; number only output copies and store clean originals in history so reexports can be renumbered safely.
+- Formats only ever get added: never remove, replace or narrow a file format the app already accepts (Shopee PDF with checklist, Shopee PDF + XLSX, Shopee ZPL + checklist PDF, Shopee ZPL + declaração PDF, TikTok TXT and PDF, Mercado Livre TXT + Controle.pdf and PDF, ZIP and RAR). A change must complement what exists. Before pushing, run `bun test` and confirm every format's tests still pass; a new format gets its own test.

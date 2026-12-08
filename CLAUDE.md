@@ -35,6 +35,13 @@ aparece lá; o site publicado só muda com Publish/Update; a versão portátil d
 
 - **Login** (`src/lib/auth.ts`, middleware em `src/start.ts`): porteiro no servidor para páginas e `/api/*`; senhas só como hash PBKDF2; precisa de `SESSION_SECRET` no Lovable. Nunca colocar senha em texto no repositório.
 
+## Regra do dono do projeto (08/12/2026)
+- **Uma mudança nunca fica por cima da outra: só complementa.** Todo formato de arquivo já aceito continua aceito
+  (Shopee: PDF com checklist, PDF + XLSX, ZPL + checklist em PDF, ZPL + declaração em PDF; TikTok Shop: TXT e PDF;
+  Mercado Livre: TXT + Controle.pdf e PDF; ZIP e RAR com qualquer um deles). Não remover, trocar nem restringir a
+  detecção de um formato para encaixar outro. Antes de enviar ao `main`, rodar `bun test` e conferir que os testes de
+  todos os formatos continuam passando; formato novo ganha teste próprio.
+
 ## Armadilhas que já custaram tempo
 - O pdf.js consome o buffer que recebe: sempre passar `bytes.slice()`.
 - Rodar testes fora da pasta do projeto: `bun test --preload ./stub.ts --preload ./stub2.ts <caminho absoluto>` (stubs
