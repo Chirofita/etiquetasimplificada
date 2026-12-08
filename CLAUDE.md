@@ -11,6 +11,7 @@ aparece lá; o site publicado só muda com Publish/Update; a versão portátil d
   - ZPL + lista de empacotamento em PDF (checklist de carregamento);
   - XLSX de pedidos + PDF da Central do Vendedor (`shopee-planilha.ts`);
   - PDF da Central do Vendedor com o checklist impresso embaixo de cada etiqueta (duas lado a lado, ou duas por página).
+    Vale com DANFE SIMPLIFICADO (com nota) e com DACE RESUMIDA (sem nota, desde 08/12/2026): os dois são aceitos.
   O nome do destinatário é lido da etiqueta (sem isso aparecia "sem destinatário").
 - **Mercado Livre em PDF** (`mercadolivre-pdf.ts`): etiquetas 10x15 + folha de resumo, par pelo Envio, mesmo molde da Shopee em PDF (checklist).
 - **TikTok Shop**: PDF "Shipping label + Packing slip" (`tiktok-pdf.ts`), pareado pelo rastreio, dados exatos do texto.
@@ -37,7 +38,7 @@ aparece lá; o site publicado só muda com Publish/Update; a versão portátil d
 
 ## Regra do dono do projeto (08/12/2026)
 - **Uma mudança nunca fica por cima da outra: só complementa.** Todo formato de arquivo já aceito continua aceito
-  (Shopee: PDF com checklist, PDF + XLSX, ZPL + checklist em PDF, ZPL + declaração em PDF; TikTok Shop: TXT e PDF;
+  (Shopee: PDF com checklist — com DANFE ou com DACE —, PDF + XLSX, ZPL + checklist em PDF, ZPL + declaração em PDF; TikTok Shop: TXT e PDF;
   Mercado Livre: TXT + Controle.pdf e PDF; ZIP e RAR com qualquer um deles). Não remover, trocar nem restringir a
   detecção de um formato para encaixar outro. Antes de enviar ao `main`, rodar `bun test` e conferir que os testes de
   todos os formatos continuam passando; formato novo ganha teste próprio.

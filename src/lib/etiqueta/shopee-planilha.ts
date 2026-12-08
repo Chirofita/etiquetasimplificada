@@ -109,10 +109,13 @@ export interface EtiquetaPdf {
   destinatario?: string;
 }
 
-/** O PDF é o de etiquetas de envio da Shopee (Central do Vendedor): DESTINATÁRIO, REMETENTE e DANFE SIMPLIFICADO. */
+/** O PDF é o de etiquetas de envio da Shopee (Central do Vendedor): DESTINATÁRIO, REMETENTE e o documento fiscal da
+ * etiqueta: DANFE SIMPLIFICADO (com nota) ou, desde 08/12/2026, DACE RESUMIDA (Declaração Auxiliar de Conteúdo
+ * Eletrônica, envio sem nota; mesmo layout, mesmos "Pedido:", rastreio e checklist). Os dois continuam aceitos. */
 export function eEtiquetasPdf(paginas: PaginaPdf[]) {
   const texto = normal(paginas.flatMap((p) => p.itens.map((i) => i[3])).join(' '));
-  return texto.includes('DESTINATARIO') && texto.includes('REMETENTE') && texto.includes('DANFE SIMPLIFICADO');
+  const documento = texto.includes('DANFE SIMPLIFICADO') || texto.includes('DACE RESUMIDA') || texto.includes('DECLARACAO AUXILIAR DE CONTEUDO ELETRONICA');
+  return texto.includes('DESTINATARIO') && texto.includes('REMETENTE') && documento;
 }
 
 type Item = PaginaPdf['itens'][number];

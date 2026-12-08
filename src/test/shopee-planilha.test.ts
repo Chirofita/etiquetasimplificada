@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { etiquetasDasPaginas, itensDoProductInfo, lerPlanilhaShopee, parear } from '@/lib/etiqueta/shopee-planilha';
+import { eEtiquetasPdf, etiquetasDasPaginas, itensDoProductInfo, lerPlanilhaShopee, parear } from '@/lib/etiqueta/shopee-planilha';
 import type { PaginaPdf } from '@/lib/etiqueta/mercadolivre';
 import { crc32 } from '@/lib/etiqueta/zip';
 
@@ -106,4 +106,15 @@ describe('PDF com etiqueta + checklist lado a lado', () => {
     expect(r.etiquetas[1].destinatario).toBe('Fulana de Tal');
     expect(r.etiquetas[1].topo).toBe(842);
   });
+});
+
+describe('eEtiquetasPdf', () => {
+  const pagina = (documento: string): PaginaPdf => ({ largura: 595, altura: 842, itens: [
+    [8.7, 830.5, 9, 'DESTINATÁRIO', 66], [14.3, 543.3, 7.5, 'REMETENTE', 46], [85.9, 478.2, 7.5, documento, 100],
+    [140, 413.2, 3.7, 'Corte aqui', 17], [167.8, 395.2, 11.2, 'Checklist de', 40], [167.8, 384, 11.2, 'carregamento', 40], [18, 363.4, 7.5, 'ID Pedido', 35],
+  ] });
+  it('etiqueta com nota (DANFE SIMPLIFICADO) continua aceita', () => expect(eEtiquetasPdf([pagina('DANFE SIMPLIFICADO - ETIQUETA')])).toBe(true));
+  it('etiqueta sem nota (DACE RESUMIDA, 08/12/2026) também é aceita', () =>
+    expect(eEtiquetasPdf([pagina('DACE RESUMIDA - Declaração Auxiliar de Conteúdo Eletrônica')])).toBe(true));
+  it('só o checklist, sem etiqueta, não é etiqueta', () => expect(eEtiquetasPdf([{ ...pagina('x'), itens: pagina('x').itens.slice(3) }])).toBe(false));
 });

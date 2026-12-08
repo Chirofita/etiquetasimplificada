@@ -1,3 +1,9 @@
+# Atualização 08/12
+- [x] Shopee, PDF da Central do Vendedor sem nota: a etiqueta traz "DACE RESUMIDA - Declaração Auxiliar de Conteúdo
+      Eletrônica" no lugar de "DANFE SIMPLIFICADO" e o PDF caía em "falta o TXT" (era tomado por checklist sozinho).
+      `eEtiquetasPdf` aceita os dois documentos; leitura, checklist e montagem são as mesmas. Conferido com o PDF real
+      de 08/12 (3 etiquetas, 2 páginas): 3 de 3 com produtos; o de 04/12 (DANFE) segue 22 de 22.
+
 # Atualização 04/12
 - [x] Abrir PDF sem travar a tela: a parte pesada do desenho de cada página (tons de cinza, recorte e preto e branco,
       ~3/4 do tempo) roda num Web Worker (`desenho-worker.ts`, chamado por `desenharFaixaDaPagina`), com as MESMAS
